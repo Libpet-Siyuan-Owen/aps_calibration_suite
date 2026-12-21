@@ -1,0 +1,21 @@
+# Core scientific & GUI dependencies (Ubuntu 22.04 apt equivalents may be used)
+numpy>=1.21
+scipy>=1.8
+PyYAML>=6.0
+matplotlib>=3.5
+
+# ROS 2 MCAP reader & compression codecs
+mcap>=1.1.0
+lz4>=4.0
+zstandard>=0.20
+
+# Optional / required when running full base_link adaptive calibration
+# (Excalibur planar hand-eye reference solver used by calib/adaptive_wheel_calibration.py):
+#   cvxpy>=1.4
+#   scs>=3.2
+#   osqp>=0.6
+#   ecos>=2.0
+#   pandas>=1.5
+# Plus source packages (place under .deps/refs/ or install into Python environment):
+#   - motion3d (https://github.com/uulm-mrm/motion3d)
+#   - excalibur (https://github.com/uulm-mrm/excalibur)
