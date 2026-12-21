@@ -1,12 +1,29 @@
-# 更新日志与新功能说明 (`CHANGELOG.md`)
+<h1 align="center">更新日志</h1>
 
-本文档记录 **APS Calibration Suite** 相对于纯静态六包靶标标定仓库 [lidar_cube_viewer (V05master)](https://github.com/libpet-co/lidar_cube_viewer/tree/V05master) 的整体架构跃迁，以及各开发阶段（Phase 1–11 与 RViz2 实车验收工具链）落地的所有核心改动、新功能与实测验证指标。
+<p align="center"><a href="README.md">项目首页</a> &nbsp; · &nbsp; <a href="docs/SCRIPTS.md">脚本手册</a> &nbsp; · &nbsp; <a href="docs/METRICS_AND_GATES.md">质量门禁</a> &nbsp; · &nbsp; <a href="scripts/rviz/README.md">RViz2 验收</a> &nbsp; · &nbsp; <strong>更新日志</strong></p>
+
+## 未发布 · 文档与图示
+
+| 页面 | 本次更新 |
+|---|---|
+| [项目首页](README.md) | 新增项目横幅、[8 字采集示意](README.md#collect)和[标定流水线](README.md#pipeline)，收纳目录与 GUI 操作说明 |
+| [RViz2 验收](scripts/rviz/README.md) | 新增双泳道工作流，补充防火墙设置、断网恢复、快照、回放和默认图层 |
+| [脚本手册](docs/SCRIPTS.md) · [质量门禁](docs/METRICS_AND_GATES.md) | 按任务导航，区分 CLI 退出码、GUI 提示与底层门禁 |
+
+> [!NOTE]
+> 本次仅更新公开文档和插图。标定算法、命令行行为与门禁阈值均未改变。
 
 ---
 
-## [v1.0.0] — 统一动态联合标定、硬件体检、一线验收 GUI 与 RViz2 闭环
+## v1.0.0 · 动态联合标定与整车验收
 
-### 一、架构整合与工作流革新（Phase 1–3）
+以下记录从 [lidar_cube_viewer · V05master](https://github.com/libpet-co/lidar_cube_viewer/tree/V05master) 到统一套件的功能与测试结果。
+
+[采集](#capture) · [算法](#model) · [质量](#quality) · [桌面验收](#desktop) · [交付](#export) · [性能](#speed) · [测试](#tests)
+
+<a id="capture"></a>
+
+### 采集与工作流（Phase 1–3）
 
 - **“一包两标 + 四停复验”统一工作流**：
   - 将四雷达动态 18 维闭环联合标定、`base_link` 两阶段自适应关键帧手眼标定与 V05 三面体靶标 3D 评价引擎整合至统一仓库（`calib/`、`gui/`、`v05/`、`scripts/`、`tests/`）。
@@ -18,7 +35,9 @@
   - `calib/_calibration_runtime.py` 实现运行路径与 ROS 动态库自动引导；只读源目录自动将中间产物重定向至外部 `--output-dir`，避免误写源数据。
   - `calib/extract_motion.py` 与 `calib/pipeline.py` 自动识别实际 IMU `frame_id`（兼容传统 `imu_link` 与旋转安装的内置 `rslidar_airy_front_imu`），支持多跳 `/tf_static` 链式合成与水平车体 yaw 轴陀螺仪投影，并在交付 YAML 中严格保留原厂 IMU 直接父节点拓扑。
 
-### 二、算法精度、物理建模与脏数据容错升级（Phase 4–6 & 实车鲁棒性）
+<a id="model"></a>
+
+### 建模与异常数据处理（Phase 4–6 & 实车鲁棒性）
 
 - **MCAP 内存级 Airy 四通道周期（Mod-4）锯齿补偿（Phase 4，`calib/channel_bias.py`）**：
   - 复用 V05 块内去均值算法，直接流式读取开头静止段（最多 4 帧、`0.4–6.0 m`），仅在 `ptp >= 6.0 mm` 时激活补偿（限幅 `±20.0 mm`），结果缓存至 `channel_bias_mod4.json`，全程纯内存执行、严禁改写原始录包。
@@ -35,7 +54,9 @@
   - `calib/align_relative_3d.py::unpack_timed_pc2`：自动剔除雷达丢包恢复时混入的 `≤ 5%` 异常逐点时间戳跳变脏点（超过 5% 仍严格报错）；
   - `calib/extract_motion.py::motion_data`：自动受控排序去重 500 Hz IMU/轮速偶发 `≤ 0.5%` 且最大倒退 `≤ 20 ms` 的微小时间戳乱序（更严重乱序仍严格报错）。
 
-### 三、通用质量门禁与 Airy 硬件健康体检（Phase 10）
+<a id="quality"></a>
+
+### 通用质量门禁与 Airy 硬件健康体检（Phase 10）
 
 - **原始点云 Airy 传感器健康度检查（`calib/sensor_health.py`）**：
   - 只读读取开头静止段每颗 Airy（`front/left/right`）最多 4 帧，对 96 通道按 $\theta_c(r) = \theta_{c,\infty} + k_c / r$ 拟合消除近距光学原点偏置，计算相对三雷达逐通道中位数的俯仰偏差 $\Delta\theta_i$、相邻通道角间距 std，以及近圈（`0.55–1.5 m`）vs 远圈（`2.5–5.5 m`）地面法向弯曲差 $\theta_{\text{bend}}$（附方位覆盖角保护，避免窄弧误报）。
@@ -46,7 +67,9 @@
   - `static_self_check`：在全局 RMS/`z_span` 基础上新增分雷达对超限（`> 65 mm`）与退化护栏，防止单对异常被全局平均掩盖；
   - `target_eval`：在保留 V05 评级基础上补充角点 3D 距离（`> 5 cm` WARN / `> 8 cm` FAIL）与最差单向点面 RMS（`> 5 cm` WARN）校验，并明确区分观测通过次数与唯一可共视雷达对覆盖数。
 
-### 四、一线桌面 GUI、3D 可视化与交付防呆（Phase 7 & 11）
+<a id="desktop"></a>
+
+### 一线桌面 GUI、3D 可视化与交付防呆（Phase 7 & 11）
 
 - **面向一线人员的 5(+1) 行精简验收总览（Phase 11，`gui/state.py`、`gui/dynamic_view.py`）**：
   - 重构「总览与门禁」为四列自适应无横向滚动表格（`检查项目 ｜ 状态 ｜ 检查结果 ｜ 处理建议`），固定按业务顺序展示 5 行（双包 6 行）：`各雷达健康度`、`地面高度与贴地`、`base_link 质量`、`静止点云重合度`、`静态靶标复验`、`跨包盲测`，异常行自动置顶；
@@ -58,22 +81,28 @@
   - 轮速关键帧起点 XYZ 精确锚定至雷达起点并按航向水平积分，三轴姿态标记在 `1×` 模式下保持视觉各向同性等长；
   - 优先选用 WSL 本地 Noto CJK 字体 + `KeyframeLabel` 布局缓存 + 统一 60 FPS 帧步调交互控制器 + 拖动/滚轮轻量 LOD（停歇 100 ms 自动恢复），实测完整重绘 `413 → 94 ms`、拖动重绘 `12 ms (~83 FPS)`、高频连续拖动帧率由 `0 → 54.8 FPS`。
 
-### 五、整车交付与 RViz2 实车/离线验收闭环（Phase 8 & `scripts/rviz/`）
+<a id="export"></a>
+
+### 整车交付与 RViz2 实车/离线验收闭环（Phase 8 & `scripts/rviz/`）
 
 - **整车 Autoware `/tf_static` 自动合并交付（Phase 8，`calib/pipeline.py`）**：
   - 自动读取训练包原厂 `/tf_static`，以标定外参替换对应边并保留相机、`map → viewer` 等全部未标定边，执行唯一父节点、无环与有限值校验后输出 `<vehicle_id>_calibrated_tf_static.yaml`（同步写入交付目录与可写录包根目录），支持从历史报告一键补生成。
 - **跨机免装包 RViz2 实车验收与离线 A/B 外参对比工具链（`scripts/rviz/`）**：
-  - `remote_rviz.sh` + `vehicle_bbox_publisher.py`：跨 Wi-Fi 单播零车端装包方案，自动识别双无线网卡路由、幂等备份/替换并在退出时自动还原车端 `cyclonedds.xml` 与重启服务；车端通过 SSH 对四路原始 `pointcloud_raw_ex` 做 3 cm 体素降采样（`5 Hz Best Effort`），并同步发布右雷达右侧 **40 cm 半圆零滤波原始点云与半透明柱框**及全车半透明长方体框。
+  - `remote_rviz.sh` + `vehicle_bbox_publisher.py`：跨 Wi-Fi 单播车端无需安装 RViz2 的方案，自动识别双无线网卡路由、幂等备份/替换并在退出时自动还原车端 `cyclonedds.xml` 与重启服务；车端通过 SSH 对四路原始 `pointcloud_raw_ex` 做 3 cm 体素降采样（`5 Hz Best Effort`），并同步发布右雷达右侧 **40 cm 半圆零滤波原始点云与半透明柱框**及全车半透明长方体框。
   - `offline_ab_rviz.sh` + `offline_ab_rviz.py`：纯本机回环（`cyclonedds_local.xml` + `Reliable` QoS），支持 `.mcap`/`.db3` 目录或单文件及轻量化 `.npz` 静态快照秒开；支持静止帧 `1`/`2`/`Space`/`a`（2 秒自动闪烁）秒切，以及 `--play` 整段动态播放（时间轴随机跳转 + 40 帧 LRU 缓存 + 播放/暂停状态下实时切换 OLD/NEW 外参并重拼融合点云）。
 
-### 六、全流程零精度损失性能优化（Phase 9.2–9.4）
+<a id="speed"></a>
+
+### 性能与数值一致性（Phase 9.2–9.4）
 
 在严格保证全部交付 YAML、轨迹 NPZ 与上千项报告数值**逐字节零差异**的前提下：
 - **双精度 C 协方差内核 + 线程池精确查询（Phase 9.4，`calib/_covariance.{c,py}`、`calib/iterated_lio.py`、`calib/align_relative_3d.py`）**：`-O3 -ffp-contract=off` 自动编译缓存 + 透明 NumPy 回退 + 非平衡 KD 树与等距回查，4 组实包 LIO 总耗时 `182.04 → 96.30 s`（**提速 1.89×**），纯 LO 提速 **1.44×**；
 - **双包冷跑并发提速（Phase 9.3）**：双包轨迹合并单进程池并发构建 + 双包纯 LO 2 进程并发，实测双包全量冷跑 `558.48 → 441.83 s`（**-20.9%**）；
 - **单包热跑与阶段重叠（Phase 9.2 + MCAP 索引 + LIO/轮速缓存）**：`base_link` 与 `target_eval` 并发重叠、MCAP 时间索引跳转（`target_eval` `94.35 → 18.82 s`）、ZIP level-1 无损场景压缩、轮速与 LIO 指纹缓存，单包热跑端到端墙钟 `218.84 → 76.91 s`（**提速 2.85×**）。
 
-### 七、质量保障与工程化整理
+<a id="tests"></a>
+
+### 质量保障与工程化整理
 
 - 自动化单元测试由初期 37 项扩充至 **189 项**（覆盖分段零泄漏、四雷达 18 维与平地雅可比、C 内核与多进程 fork 安全、双包并发、Mod-4 去锯齿、V05 十种子+`ortho3`、手动 ROI 持久化、Airy 健康度与分对退化门禁、整车 TF 合并以及 30 项真实 Tk GUI 交互回归测试）。
 - 清理仓库中来自历史静态/实验分支的 10 个未引用一次性研究脚本，规范可执行权限、`requirements.txt`、`.gitignore` 与全套使用文档。

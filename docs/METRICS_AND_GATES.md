@@ -1,8 +1,13 @@
-# 标定指标口径、质量门禁与验收标准 (`docs/METRICS_AND_GATES.md`)
+<h1 align="center">标定指标、质量门禁与交付判定</h1>
 
-本文档说明 `aps_calibration_suite` 中所有定量指标的计算方式、9 项底层质量门禁的判定阈值、桌面 GUI 一线 **5(+1) 行验收表** 的映射规则，以及交付防呆策略。
+<p align="center"><a href="../README.md">项目首页</a> &nbsp; · &nbsp; <a href="../docs/SCRIPTS.md">脚本手册</a> &nbsp; · &nbsp; <strong>质量门禁</strong> &nbsp; · &nbsp; <a href="../scripts/rviz/README.md">RViz2 验收</a> &nbsp; · &nbsp; <a href="../CHANGELOG.md">更新日志</a></p>
 
----
+[交付建议](#decision) · [GUI 验收表](#rows) · [9 项门禁](#checks) · [单位与参数](#units)
+
+> [!IMPORTANT]
+> 先看交付建议，再按异常行定位底层门禁。单包不显示跨包盲测行，`SKIPPED` 表示该项未执行。交付时请同时说明验证范围。
+
+<a id="decision"></a>
 
 ## 1. 一线交付建议与防呆规则
 
@@ -15,6 +20,8 @@
 | **不建议交付** (`FAIL`) | 存在任一正式门禁为 `FAIL`（如零泄漏失败、优化不收敛、秩不足 18、靶标角点偏差 > 8 cm、无可用关键帧） | **拦截普通交付包导出**，仅允许导出诊断报告（`diagnostic_report.json` 与 `diagnostic_report.html`）用于排查 |
 
 ---
+
+<a id="rows"></a>
 
 ## 2. GUI 一线 5(+1) 行验收表说明
 
@@ -29,26 +36,43 @@
 | 5 | **静态靶标复验** | `target_eval`（固定按 **5 对可共视雷达对** 统计） | 任一对超限或 5 对未覆盖全 → **查看静态靶标 3D 复验，适当收缩ROI**（不以物理不可共视的 `left-right` 作为缺失项） |
 | 6 | **跨包盲测** *(仅双包显示)* | `holdout_regression` | 12 有向对 × 3 表面中出现相对原厂退化 → **核查退化方向及两包采集环境** |
 
-> **开发诊断项（正常隐藏、异常冒泡）**：`零泄漏 (zero_leakage)`、`四雷达收敛 (four_lidars_convergence)`、`四雷达 18×18 条件数 (four_lidars_condition)` 在 `PASS` 且字段完整时不在主表占位（保留在「四雷达标定」页与「完整诊断」弹窗）；一旦为 `WARN`/`FAIL` 或缺失关键字段，立即自动置顶插入主表。
+> [!NOTE]
+> `零泄漏 (zero_leakage)`、`四雷达收敛 (four_lidars_convergence)`、`四雷达 18×18 条件数 (four_lidars_condition)` 在 `PASS` 且字段完整时不在主表占位（保留在「四雷达标定」页与「完整诊断」弹窗）；一旦为 `WARN`/`FAIL` 或缺失关键字段，立即自动置顶插入主表。
 
 ---
 
+<a id="checks"></a>
+
 ## 3. 底层 9 项正式质量门禁明细
+
+| 检查范围 | 逐项定位 |
+|---|---|
+| 数据与求解 | [静止段隔离](#g1) · [闭环收敛](#g2) · [信息矩阵](#g3) |
+| 传感器与复验 | [Airy 健康](#g4) · [误差比值](#g5) · [盲测退化](#g6) · [静止残差](#g7) |
+| 运动与靶标 | [关键帧](#g8) · [三面体复验](#g9) |
+
+<a id="g1"></a>
 
 ### 3.1 `zero_leakage`（零泄漏隔离）
 - **含义**：校验所有静止复验段（`start_static`、`target_static[]`、`end_static` 及其前后 `--buffer-s` 缓冲）是否严格未混入动态训练查询帧、`±4 s` 局部地图邻居及插值端点。
 - **判定**：训练包与可选盲测包泄漏计数均为 `0` → `PASS`；否则 → `FAIL`。
 
+<a id="g2"></a>
+
 ### 3.2 `four_lidars_convergence`（四雷达 18 维闭环收敛）
 - **含义**：以 `rslidar_airy_front` 为固定锚点，联合优化 `left`、`right`、`top` 共 3×6 = 18 自由度（全部 6 对双向动态点面约束 + 可选 `top` 参考起止平地共面软约束）。
 - **判定**：高斯-牛顿 / LM 闭环优化收敛 → `PASS`；未收敛 → `FAIL`。
+
+<a id="g3"></a>
 
 ### 3.3 `four_lidars_condition`（18×18 信息矩阵条件数与秩）
 - **含义**：检查 18 维最终信息矩阵的数值秩与条件数 $\kappa$，衡量动态 8 字轨迹与周围多方向立面是否充分激励全部 18 个自由度。
 - **判定**：
   - `rank < 18` 或条件数非有限 → `FAIL`
-  - `rank == 18` 且条件数 `> MAX_CONDITION` → `WARN`
+  - `rank == 18` 且条件数 `> 100000`（`MAX_CONDITION`） → `WARN`
   - 其余 → `PASS`
+
+<a id="g4"></a>
 
 ### 3.4 `sensor_health`（Airy 原始点云硬件健康度）
 - **计算口径**（`calib/sensor_health.py`）：
@@ -60,20 +84,30 @@
   - 无开头静止段或无原始 MCAP 扫描 → `SKIPPED`；
   - 其余 → `PASS`。
 
+<a id="g5"></a>
+
 ### 3.5 `per_lidar_consistency`（分雷达误差一致性比值）
 - **计算口径**（`calib/pipeline.py`）：
   - 优先采用跨包盲测（Holdout）6 对总体残差（无盲测时依次回退至训练双向残差、全部静止、起止静止），优先使用稳健绝对残差中位数 `median_abs_mm`（缺失时回退 `rms_mm`）；
   - 对每颗雷达 $i \in \{\text{front}, \text{left}, \text{right}, \text{top}\}$，计算其关联 3 对残差的中位数与其余 3 对残差中位数之比：
-    $$S_i = \frac{\operatorname{median}(\text{含雷达 } i \text{ 的雷达对残差})}{\operatorname{median}(\text{不含雷达 } i \text{ 的雷达对残差})}$$
+
+$$
+S_i = \frac{\operatorname{median}(\text{含雷达 } i \text{ 的雷达对残差})}{\operatorname{median}(\text{不含雷达 } i \text{ 的雷达对残差})}
+$$
+
 - **判定**：
-  - 任一雷达 $S_i > 1.5$ → `WARN`（其中 $S_i > 1.8$ 标记 `high_risk` 高危置顶；GUI 展示为通俗倍数如 `误差偏高 1.83 倍`）；
+  - 任一雷达 $S_i > 1.5$ → `WARN`（其中 $S_i > 1.8$ 标记 `high_risk`，在 GUI 中以警告置顶；GUI 展示为通俗倍数如 `误差偏高 1.83 倍`）；
   - 有效雷达对不足 → `SKIPPED`；
   - 其余 → `PASS`。
+
+<a id="g6"></a>
 
 ### 3.6 `holdout_regression`（跨包盲测分方向退化）
 - **计算口径**：存在 `--holdout-bag` 时，逐 12 个有向雷达对 × 3 类表面（`overall`、`structure`、`ground`）共 36 项比较标定解与原厂 `/tf_static` 的点面 RMS。
 - **退化条件**：标定后 RMS 相对原厂**同时满足**相对增大 `> 10%` 且绝对增大 `> 5 mm`（即 `after > before * 1.10 and after - before > 5`）。
 - **判定**：存在任一项退化 → `WARN`；无盲测包 → `SKIPPED`；其余 → `PASS`。
+
+<a id="g7"></a>
 
 ### 3.7 `static_self_check`（起止与全部静止全尺度自检）
 - **计算口径**：分别统计 `start_end`（起止静止）与 `all`（全部静止）范围内：
@@ -85,6 +119,8 @@
   2. `start_end` 与 `all` 均至少有 5 对有效点面匹配且连通全部 4 颗雷达；
   3. 标定后总体点面 RMS 与共地面 `z_span` 均未劣于原厂 `/tf_static`；
   4. 无任何单对触发 `> 65 mm` 或相对原厂退化告警。
+
+<a id="g8"></a>
 
 ### 3.8 `base_link_keyframes`（`base_link` 关键帧激励与质量）
 - **正式门禁判定**：
@@ -98,6 +134,8 @@
   - 贴地偏差（四雷达自检地面 `|median_z_cm|` 最大值）：`≤ 2 cm` 正常 / `2–5 cm` 关注 / `> 5 cm` 警告；
   - 关键帧窗口局部最大高度差：`≤ 5 cm` 正常 / `5–15 cm` 关注 / `> 15 cm` 警告。
 
+<a id="g9"></a>
+
 ### 3.9 `target_eval`（V05 三面体静态靶标复验）
 - **提面与去锯齿流程**：
   1. 默认启用内存级 Airy Mod-4 去锯齿（开头静止段 `ptp >= 6.0 mm` 激活，限幅 `±20.0 mm`）；
@@ -110,10 +148,10 @@
 
 | 维度 | PASS | WARN | FAIL |
 |---|---:|---:|---:|
-| **V05 逐面匹配 · 法向夹角** | `≤ 15°` | `≤ 25°` | `> 25°` 或无唯一对应 |
-| **V05 逐面匹配 · 双向点面 RMS** | `≤ 5.0 cm` | `≤ 8.0 cm` | `> 8.0 cm` |
-| **V05 逐面匹配 · 双向点面 P95** | `≤ 10.0 cm` | `≤ 20.0 cm` | `> 20.0 cm` |
-| **套件补充 · 角点 3D 距离** | `≤ 5.0 cm` | `5.0–8.0 cm` | `> 8.0 cm` |
+| **V05 逐面匹配 · 法向夹角** | `≤ 15°` | `15° < 角度 ≤ 25°` | `> 25°` 或无唯一对应 |
+| **V05 逐面匹配 · 双向点面 RMS** | `≤ 5.0 cm` | `5.0 < RMS ≤ 8.0 cm` | `> 8.0 cm` |
+| **V05 逐面匹配 · 双向点面 P95** | `≤ 10.0 cm` | `10.0 < P95 ≤ 20.0 cm` | `> 20.0 cm` |
+| **套件补充 · 角点 3D 距离** | `≤ 5.0 cm` | `5.0 < 距离 ≤ 8.0 cm` | `> 8.0 cm` |
 | **套件补充 · 最差单向点面 RMS** | `≤ 5.0 cm` | `> 5.0 cm` | — |
 
 - **弱面保护与覆盖度**：
@@ -121,6 +159,8 @@
   - 覆盖度在 GUI 一线验收表中以物理可共视的 **5 对**（`front-top`、`front-left`、`front-right`、`left-top`、`right-top`）为分母统计，详情中同步展示总观测通过次数（如 `6/6 次观测通过`）。
 
 ---
+
+<a id="units"></a>
 
 ## 4. 关键物理量与算法参数速查
 

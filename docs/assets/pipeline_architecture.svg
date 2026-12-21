@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1160" height="520" viewBox="0 0 1160 520">
+<title>动态联合标定流水线</title>
+<desc>采集和分段后求解四雷达外参。健康检查、手眼标定和靶标复验汇入质量门禁与整车交付。</desc>
+<style type="text/css">text {font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC','Segoe UI',system-ui,sans-serif}</style>
+<rect x="0" y="0" width="1160" height="520" rx="22" fill="#f6f9fd" stroke="none"/>
+<rect x="24" y="20" width="40" height="36" rx="10" fill="#112f50" stroke="none"/>
+<text x="44" y="44" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">02</text>
+<text x="80" y="46" font-size="24" font-weight="700" fill="#112f50" text-anchor="start">动态联合标定流水线</text>
+<text x="1050" y="44" font-size="14" font-weight="700" fill="#175bd3" text-anchor="middle">ARCHITECTURE</text>
+<rect x="24" y="76" width="270" height="114" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="39" y="90" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(59 110)">
+<path d="M-11 -7 C-11 -13 11 -13 11 -7 S-11 -1 -11 -7 V7 C-11 13 11 13 11 7 V-7 M-11 0 C-11 6 11 6 11 0" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="91" y="117" font-size="19" font-weight="700" fill="#112f50" text-anchor="start">动态 MCAP</text>
+<text x="42" y="152" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">四路点云 · IMU · 轮速 · TF</text>
+<text x="42" y="175" font-size="15" font-weight="500" fill="#175bd3" text-anchor="start">可选独立盲测包</text>
+<path d="M299 133H326" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M332.0 133.0 L321.2 128.1 L323.0 133.0 L321.2 137.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="336" y="76" width="293" height="114" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="351" y="90" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(371 110)">
+<path d="M-12 0H12 M-9 -8V8 M-3 -5V5 M3 -8V8 M9 -5V5" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="403" y="117" font-size="19" font-weight="700" fill="#112f50" text-anchor="start">自动识别 4 停</text>
+<text x="354" y="152" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">分离动态训练与静止复验</text>
+<text x="354" y="175" font-size="15" font-weight="500" fill="#175bd3" text-anchor="start">查询帧与局部地图零泄漏</text>
+<path d="M634 133H661" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M667.0 133.0 L656.2 128.1 L658.0 133.0 L656.2 137.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="671" y="76" width="465" height="114" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="686" y="90" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(706 110)">
+<path d="M0 -12L11 -6V6L0 12L-11 6V-6Z M0 12V0L-11 -6 M0 0L11 -6" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="738" y="117" font-size="19" font-weight="700" fill="#112f50" text-anchor="start">四雷达 18 维闭环</text>
+<text x="689" y="152" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">front 锚点   /   top 起止平地约束   λ = 0.6</text>
+<text x="689" y="175" font-size="15" font-weight="500" fill="#175bd3" text-anchor="start">双精度 C 协方差内核 · NumPy 回退</text>
+<path d="M903 190V212 M205 212H955" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M205 212V228" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M205.0 234.0 L209.9 223.2 L205.0 225.0 L200.1 223.2Z" fill="#415e77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="24" y="235" width="362" height="121" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="40" y="249" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(60 269)">
+<path d="M-12 1H-7L-3 -10L3 10L7 1H12" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="92" y="276" font-size="19" font-weight="700" fill="#175bd3" text-anchor="start">Airy 健康与静止自检</text>
+<text x="42" y="312" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">96 通道俯仰偏差 · 地面弯曲</text>
+<text x="42" y="337" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">跨雷达点面 RMS 与共地面高度差</text>
+<path d="M205 356V378" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M580 212V228" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M580.0 234.0 L584.9 223.2 L580.0 225.0 L575.1 223.2Z" fill="#415e77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="399" y="235" width="362" height="121" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="415" y="249" width="40" height="40" rx="11" fill="#def8f2" stroke="none"/>
+<g transform="translate(435 269)">
+<path d="M-10 -8H6L2 -12 M6 -8L2 -4 M10 8H-6L-2 4 M-6 8L-2 12" fill="none" stroke="#007d77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="467" y="276" font-size="19" font-weight="700" fill="#007d77" text-anchor="start">base_link 两阶段</text>
+<text x="417" y="312" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">纯 LO → IMU → w² LIO</text>
+<text x="417" y="337" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">自适应关键帧 · 轮速与外参联估</text>
+<path d="M580 356V378" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M955 212V228" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M955.0 234.0 L959.9 223.2 L955.0 225.0 L950.1 223.2Z" fill="#415e77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="774" y="235" width="362" height="121" rx="14" fill="#fff" stroke="#d8e4ef"/>
+<rect x="790" y="249" width="40" height="40" rx="11" fill="#fff0db" stroke="none"/>
+<g transform="translate(810 269)">
+<path d="M0 -12V0L11 6 M0 0L-11 6 M-11 6V-6L0 -12L11 -6V6L0 12Z" fill="none" stroke="#ac4d0a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="842" y="276" font-size="19" font-weight="700" fill="#ac4d0a" text-anchor="start">V05 静态靶标复验</text>
+<text x="792" y="312" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">Mod-4 去锯齿 → 自动 ROI</text>
+<text x="792" y="337" font-size="16" font-weight="400" fill="#415e77" text-anchor="start">vote10 十种子投票 → ortho3 精修</text>
+<path d="M955 356V378" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M205 378H955" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="580" cy="212" r="4" fill="#415e77" stroke="none" stroke-width="1"/>
+<circle cx="340" cy="378" r="4" fill="#415e77" stroke="none" stroke-width="1"/>
+<path d="M340 378V393" fill="none" stroke="#415e77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M340.0 399.0 L344.9 388.2 L340.0 390.0 L335.1 388.2Z" fill="#415e77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="24" y="400" width="630" height="96" rx="14" fill="#112f50" stroke="none"/>
+<text x="45" y="438" font-size="21" font-weight="700" fill="#fff" text-anchor="start">9 项质量门禁</text>
+<text x="45" y="472" font-size="15" font-weight="500" fill="#91f2dc" text-anchor="start">PASS / WARN / FAIL</text>
+<path d="M240 449H288" fill="none" stroke="#8ddfec" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M294.0 449.0 L283.2 444.1 L285.0 449.0 L283.2 453.9Z" fill="#8ddfec" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="321" y="438" font-size="20" font-weight="700" fill="#fff" text-anchor="start">合并整车 /tf_static</text>
+<text x="321" y="472" font-size="15" font-weight="400" fill="#c9e1ff" text-anchor="start">Autoware YAML · JSON / HTML 报告</text>
+<path d="M658 449H690" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M696.0 449.0 L685.2 444.1 L687.0 449.0 L685.2 453.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="699" y="400" width="437" height="96" rx="14" fill="#def8f2" stroke="none"/>
+<rect x="716" y="428" width="40" height="40" rx="11" fill="#007d77" stroke="none"/>
+<g transform="translate(736 448)">
+<path d="M-11 -9H11V7H-11Z M0 7V11 M-5 11H5 M-6 -1L-2 3L6 -5" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="773" y="438" font-size="20" font-weight="700" fill="#112f50" text-anchor="start">一线 5 页 GUI + RViz2 验收</text>
+<text x="773" y="472" font-size="16" font-weight="500" fill="#007d77" text-anchor="start">门禁总览 · 实车贴地 · 离线 A/B</text>
+</svg>

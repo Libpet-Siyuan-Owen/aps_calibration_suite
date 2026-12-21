@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1160" height="480" viewBox="0 0 1160 480">
+<title>RViz2 外参验收</title>
+<desc>上方为实车 Wi-Fi 单播，下方为本机回环离线对比。两种模式共用视图布局。</desc>
+<style type="text/css">text {font-family:'PingFang SC','Microsoft YaHei','Noto Sans CJK SC','Segoe UI',system-ui,sans-serif}</style>
+<rect x="0" y="0" width="1160" height="480" rx="22" fill="#f6f9fd" stroke="none"/>
+<rect x="24" y="20" width="40" height="36" rx="10" fill="#112f50" stroke="none"/>
+<text x="44" y="44" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">03</text>
+<text x="80" y="46" font-size="24" font-weight="700" fill="#112f50" text-anchor="start">RViz2 外参验收</text>
+<text x="1050" y="44" font-size="14" font-weight="700" fill="#175bd3" text-anchor="middle">RVIZ2 WORKFLOW</text>
+<rect x="24" y="76" width="1112" height="184" rx="16" fill="#fff" stroke="#d8e4ef"/>
+<rect x="36" y="88" width="204" height="160" rx="13" fill="#edf4ff" stroke="none"/>
+<text x="56" y="120" font-size="14" font-weight="700" fill="#175bd3" text-anchor="start">LIVE</text>
+<text x="56" y="161" font-size="23" font-weight="700" fill="#112f50" text-anchor="start">实车远程</text>
+<text x="56" y="202" font-size="16" font-weight="700" fill="#175bd3" text-anchor="start">remote_rviz.sh</text>
+<rect x="261" y="95" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(281 115)">
+<path d="M-12 -4Q0 -16 12 -4 M-8 1Q0 -7 8 1 M-4 6Q0 2 4 6 M0 10h.1" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="311" y="122" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">Wi-Fi 单播</text>
+<text x="261" y="163" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">自动检测双端网卡</text>
+<text x="261" y="189" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">临时 XML · UDP</text>
+<path d="M439 115H462" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M468.0 115.0 L457.2 110.1 L459.0 115.0 L457.2 119.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="481" y="95" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(501 115)">
+<path d="M0 -12L11 -6V6L0 12L-11 6V-6Z M0 12V0L-11 -6 M0 0L11 -6" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="531" y="122" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">车端 SSH</text>
+<text x="481" y="163" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">四路 3 cm 体素</text>
+<text x="481" y="189" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">最高 5 Hz · Best Effort</text>
+<path d="M659 115H682" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M688.0 115.0 L677.2 110.1 L679.0 115.0 L677.2 119.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="701" y="95" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(721 115)">
+<path d="M-11 0Q0 -14 11 0Q0 14 -11 0Z M-3 0A3 3 0 1 0 3 0A3 3 0 1 0 -3 0" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="751" y="122" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">右侧近场</text>
+<text x="701" y="163" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">40 cm 半圆零滤波</text>
+<text x="701" y="189" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">原始点数与车体框</text>
+<path d="M879 115H902" fill="none" stroke="#175bd3" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M908.0 115.0 L897.2 110.1 L899.0 115.0 L897.2 119.9Z" fill="#175bd3" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="921" y="95" width="40" height="40" rx="11" fill="#edf4ff" stroke="none"/>
+<g transform="translate(941 115)">
+<path d="M-11 -9H11V7H-11Z M0 7V11 M-5 11H5 M-6 -1L-2 3L6 -5" fill="none" stroke="#175bd3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="971" y="122" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">本机 RViz2</text>
+<text x="921" y="163" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">检查贴地与拼接</text>
+<text x="921" y="189" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">退出自动还原 XML</text>
+<path d="M261 207H1116" fill="none" stroke="#d8e4ef" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="267" cy="231" r="4" fill="#175bd3" stroke="none" stroke-width="1"/>
+<text x="281" y="237" font-size="15" font-weight="500" fill="#175bd3" text-anchor="start">异常断网后重新连接，再执行 --restore-only 并核对车端服务。</text>
+<rect x="24" y="272" width="1112" height="184" rx="16" fill="#fff" stroke="#d8e4ef"/>
+<rect x="36" y="284" width="204" height="160" rx="13" fill="#def8f2" stroke="none"/>
+<text x="56" y="316" font-size="14" font-weight="700" fill="#007d77" text-anchor="start">OFFLINE</text>
+<text x="56" y="357" font-size="23" font-weight="700" fill="#112f50" text-anchor="start">离线对比</text>
+<text x="56" y="398" font-size="16" font-weight="700" fill="#007d77" text-anchor="start">offline_ab_rviz.sh</text>
+<rect x="261" y="291" width="40" height="40" rx="11" fill="#def8f2" stroke="none"/>
+<g transform="translate(281 311)">
+<path d="M-11 -7 C-11 -13 11 -13 11 -7 S-11 -1 -11 -7 V7 C-11 13 11 13 11 7 V-7 M-11 0 C-11 6 11 6 11 0" fill="none" stroke="#007d77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="311" y="318" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">录包或快照</text>
+<text x="261" y="359" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">.mcap / .db3 / .npz</text>
+<text x="261" y="385" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">原厂 TF + 标定 YAML</text>
+<path d="M439 311H462" fill="none" stroke="#007d77" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M468.0 311.0 L457.2 306.1 L459.0 311.0 L457.2 315.9Z" fill="#007d77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="481" y="291" width="40" height="40" rx="11" fill="#def8f2" stroke="none"/>
+<g transform="translate(501 311)">
+<path d="M-7 -3A8 8 0 1 1 -7 4 M-11 -6L-7 -1L-2 -6" fill="none" stroke="#007d77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="531" y="318" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">本机回环</text>
+<text x="481" y="359" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">纯 lo · Reliable</text>
+<text x="481" y="385" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">静止帧或 --play</text>
+<path d="M659 311H682" fill="none" stroke="#007d77" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M688.0 311.0 L677.2 306.1 L679.0 311.0 L677.2 315.9Z" fill="#007d77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="701" y="291" width="40" height="40" rx="11" fill="#def8f2" stroke="none"/>
+<g transform="translate(721 311)">
+<path d="M-7 9V-9L9 0Z" fill="none" stroke="#007d77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="751" y="318" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">终端热键</text>
+<text x="701" y="359" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">1 / 2 切换旧、新外参</text>
+<text x="701" y="385" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">Space · ← / →</text>
+<path d="M879 311H902" fill="none" stroke="#007d77" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M908.0 311.0 L897.2 306.1 L899.0 311.0 L897.2 315.9Z" fill="#007d77" stroke="none" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="921" y="291" width="40" height="40" rx="11" fill="#def8f2" stroke="none"/>
+<g transform="translate(941 311)">
+<path d="M-11 0L0 -11L11 0L0 11Z M-6 0H6 M0 -6V6" fill="none" stroke="#007d77" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<text x="971" y="318" font-size="18" font-weight="700" fill="#112f50" text-anchor="start">实时重拼</text>
+<text x="921" y="359" font-size="16" font-weight="500" fill="#112f50" text-anchor="start">四路融合高度图</text>
+<text x="921" y="385" font-size="15" font-weight="400" fill="#415e77" text-anchor="start">观察地面阶差与重影</text>
+<path d="M261 403H1116" fill="none" stroke="#d8e4ef" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="267" cy="427" r="4" fill="#007d77" stroke="none" stroke-width="1"/>
+<text x="281" y="433" font-size="15" font-weight="500" fill="#007d77" text-anchor="start">Space 在静止模式切换外参，在播放模式暂停或继续。← / → 跳转 1 秒。</text>
+</svg>

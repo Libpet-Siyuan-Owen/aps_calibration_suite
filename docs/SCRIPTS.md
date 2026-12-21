@@ -1,20 +1,19 @@
-# 脚本与命令行使用手册 (`docs/SCRIPTS.md`)
+<h1 align="center">脚本与命令行手册</h1>
 
-本文档详细介绍 `aps_calibration_suite` 中所有启动脚本、一键标定 CLI、RViz2 验收脚本以及底层分阶段工具的用法、完整参数表、环境变量与常见问题排查。
+<p align="center"><a href="../README.md">项目首页</a> &nbsp; · &nbsp; <strong>脚本手册</strong> &nbsp; · &nbsp; <a href="../docs/METRICS_AND_GATES.md">质量门禁</a> &nbsp; · &nbsp; <a href="../scripts/rviz/README.md">RViz2 验收</a> &nbsp; · &nbsp; <a href="../CHANGELOG.md">更新日志</a></p>
 
----
+从仓库根目录执行。首次使用请先完成[环境安装](../README.md#setup)。
 
-## 目录
+| 任务 | 入口 | 适用场景 |
+|---|---|---|
+| [加载环境](#env) | `source scripts/env.sh` | 配置 ROS、消息包与第三方库 |
+| [桌面验收](#gui) | `scripts/launch_gui.py` | 选择录包或打开已有报告 |
+| [批量标定](#cli) | `scripts/run_calibration.py` | 单包自检、双包盲测与导出 |
+| [实车远程](#remote) | `remote_rviz.sh` | 观察车上当前外参 |
+| [离线对比](#offline) | `offline_ab_rviz.sh` | 同帧切换外参、动态播放 |
+| [分阶段诊断](#debug) · [FAQ](#faq) | `calib/` | 定位依赖、数据与门禁异常 |
 
-1. [环境加载与环境变量 (`scripts/env.sh`)](#1-环境加载与环境变量-scriptsenvsh)
-2. [一线桌面 GUI (`scripts/launch_gui.py`)](#2-一线桌面-gui-scriptslaunch_guipy)
-3. [一键端到端标定 CLI (`scripts/run_calibration.py`)](#3-一键端到端标定-cli-scriptsrun_calibrationpy)
-4. [实车远程 RViz2 验收 (`scripts/rviz/remote_rviz.sh`)](#4-实车远程-rviz2-验收-scriptsrvizremote_rvizsh)
-5. [离线 A/B 外参对比与动态播放 (`scripts/rviz/offline_ab_rviz.sh`)](#5-离线-ab-外参对比与动态播放-scriptsrvizoffline_ab_rvizsh)
-6. [底层分阶段标定与诊断 CLI（研发排查）](#6-底层分阶段标定与诊断-cli研发排查)
-7. [常见问题排查 (FAQ)](#7-常见问题排查-faq)
-
----
+<a id="env"></a>
 
 ## 1. 环境加载与环境变量 (`scripts/env.sh`)
 
@@ -41,9 +40,12 @@ source scripts/env.sh
 | `CAR_USER` | `libpet-aps` | 仅 `remote_rviz.sh` 使用：车端 SSH 登录用户名 |
 | `SSH_KEY` | `$HOME/.ssh/id_ed25519_libpet_aps` | 仅 `remote_rviz.sh` 使用：车端免密登录私钥路径 |
 
-> **零 `source` 容错**：`scripts/launch_gui.py`、`scripts/run_calibration.py` 与 `scripts/rviz/offline_ab_rviz.py` 在启动时均会自动调用 `bootstrap_runtime_paths()`（CLI/GUI 还会调用 `ensure_ros_library_path()`），未手动执行 `source scripts/env.sh` 时也能自动补齐 Python 与 ROS 动态库路径。
+> [!TIP]
+> `scripts/launch_gui.py`、`scripts/run_calibration.py` 与 `scripts/rviz/offline_ab_rviz.py` 在启动时均会自动调用 `bootstrap_runtime_paths()`（CLI/GUI 还会调用 `ensure_ros_library_path()`），未手动执行 `source scripts/env.sh` 时也能自动补齐 Python 与 ROS 动态库路径。
 
 ---
+
+<a id="gui"></a>
 
 ## 2. 一线桌面 GUI (`scripts/launch_gui.py`)
 
@@ -82,11 +84,16 @@ python3 scripts/launch_gui.py
 
 ---
 
+<a id="cli"></a>
+
 ## 3. 一键端到端标定 CLI (`scripts/run_calibration.py`)
 
 `scripts/run_calibration.py` 是 `python3 -m calib.pipeline` 的便捷入口，适合服务器批量作业或脚本化集成。
 
 ### 完整参数表
+
+<details>
+<summary>展开 CLI 调用格式</summary>
 
 ```text
 usage: run_calibration.py [-h] [--output-dir OUTPUT_DIR]
@@ -102,6 +109,8 @@ usage: run_calibration.py [-h] [--output-dir OUTPUT_DIR]
                           [--no-flat-ground-constraint]
                           bag
 ```
+
+</details>
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
@@ -123,6 +132,9 @@ usage: run_calibration.py [-h] [--output-dir OUTPUT_DIR]
 | `--no-flat-ground-constraint` | `False` | 关闭起止平地共面软约束（等价于 `--flat-ground-weight 0`） |
 
 ### 退出码
+
+> [!IMPORTANT]
+> 退出码 `0` 也可能对应 `WARN`。批处理请读取 `calibration_report.json` 的 `overall_status` 和 `gates`，再按[交付规则](METRICS_AND_GATES.md#decision)复核。
 
 | 退出码 | 含义 |
 |---:|---|
@@ -161,7 +173,14 @@ print(export_calibrated_tf_static_from_report("outputs/aps003_delivery/calibrati
 
 ---
 
+<a id="remote"></a>
+
 ## 4. 实车远程 RViz2 验收 (`scripts/rviz/remote_rviz.sh`)
+
+![RViz2 实车与离线工作流](assets/rviz_workflow.svg)
+
+> [!WARNING]
+> 在车辆停稳且允许重启服务时操作。确认车端已有原始 XML，并按[远程配置指南](../scripts/rviz/README.md#live)检查 WSL 防火墙。恢复时沿用启动时的 `CAR_USER` 和 `SSH_KEY`，若输出 `NO_BACKUP` 请手动核对 XML。
 
 无需在车端安装 `rviz2`，在 WSL/Ubuntu 开发机通过 Wi-Fi 单播实时查看车端四路 3 cm 降采样原始点云、右雷达 40 cm 半圆零滤波原始点云、TF 坐标树及半透明车体包围盒。
 
@@ -189,9 +208,11 @@ python3 scripts/rviz/vehicle_bbox_publisher.py --best-effort --max-hz 5
 
 ---
 
+<a id="offline"></a>
+
 ## 5. 离线 A/B 外参对比与动态播放 (`scripts/rviz/offline_ab_rviz.sh`)
 
-完全离线、零车端依赖（通过 `cyclonedds_local.xml` 锁定 `lo` 回环），用于在同一帧静止点云或整段动态录包上瞬间切换对比 **OLD（原厂 `/tf_static` 或旧 YAML）** 与 **NEW（新标定 YAML）**。
+使用 `cyclonedds_local.xml` 锁定 `lo` 回环，点云采用 Reliable QoS，用于在同一帧静止点云或整段动态录包上瞬间切换对比 **OLD（原厂 `/tf_static` 或旧 YAML）** 与 **NEW（新标定 YAML）**。
 
 ### 快捷封装脚本 (`offline_ab_rviz.sh`)
 
@@ -201,7 +222,7 @@ python3 scripts/rviz/vehicle_bbox_publisher.py --best-effort --max-hz 5
   data/aps003/base2sensorkit_bag_1 \
   outputs/aps003_delivery/aps003_calibrated_tf_static.yaml
 
-# 2. 使用预提取的静态点云快照 .npz（0.05 秒秒开，文件仅约 2 MB，便于发给同事离线评审）
+# 2. 使用预提取的静态点云快照 .npz（仅静止模式）
 ./scripts/rviz/offline_ab_rviz.sh \
   outputs/static_samples/aps003_static.npz \
   outputs/aps003_delivery/aps003_calibrated_tf_static.yaml
@@ -220,7 +241,7 @@ python3 scripts/rviz/vehicle_bbox_publisher.py --best-effort --max-hz 5
 | `--snapshot NPZ` | *(与 `--bag` 二选一)* | 预先导出的静态点云快照 `.npz` 文件 |
 | `--new-yaml YAML` | 对比模式必填 | 新标定外参（如 `*_calibrated_tf_static.yaml`） |
 | `--old-yaml YAML` | 自动提取包/快照内 `/tf_static` | 自定义旧/基线外参 YAML |
-| `--time SEC` | `1.0`（`--play` 默认 `0.0`） | 静止模式取帧时刻（相对录包起点秒数）或动态播放起始偏移 |
+| `--time SEC` | `1.0`（`--play` 默认 `0.0`） | 静止取帧相对首条点云的秒数。动态模式指定起始偏移，`1.0` 会按 `0.0` 处理 |
 | `--frames N` | `1` | 静止模式每颗雷达累计的帧数 |
 | `--play` | `False` | 开启整段动态播放与时间轴随机跳转模式（含 40 帧 LRU 缓存） |
 | `--rate MULT` | `1.0` | `--play` 模式初始播放倍速（支持 `0.25×`–`2.0×`） |
@@ -238,21 +259,23 @@ python3 scripts/rviz/offline_ab_rviz.py \
 
 ### 终端交互热键
 
-| 模式 | 按键 | 功能 |
+在启动脚本的终端输入。切换外参时可勾选 `Concatenated_Z_Height` 检查融合地面。参见[图层与排查手册](../scripts/rviz/README.md)。
+
+| 终端快捷键 | 静止帧 / 快照 | `--play` 动态播放 |
 |---|---|---|
-| **静止 A/B 模式** | `1` / `2` | 切换至 **OLD / 原厂外参（橙色车体框）** / **NEW / 标定外参（青色车体框）** |
-| **静止 A/B 模式** | `Space` | 在 OLD ↔ NEW 之间一键秒切 |
-| **静止 A/B 模式** | `a` | 开启/关闭每 2 秒自动闪烁对比（Blink Comparator） |
-| **`--play` 动态播放** | `Space` | 播放 / 暂停 |
-| **`--play` 动态播放** | `←` / `→` | 后退 / 前进 1.0 秒 |
-| **`--play` 动态播放** | `[` / `]` | 后退 / 前进 5.0 秒 |
-| **`--play` 动态播放** | `,` / `.` | 逐帧后退 / 前进 0.1 秒 |
-| **`--play` 动态播放** | `-` / `=` | 减速 / 加速播放倍率（0.25× ~ 2.0×） |
-| **`--play` 动态播放** | `1` / `2` | 播放或暂停状态下随时瞬切 OLD（橙框）/ NEW（青框）并实时重拼融合点云 |
-| **`--play` 动态播放** | `r` | 回到录包起点重新播放 |
-| **通用** | `q` | 退出并自动关闭 RViz2 |
+| `1` / `2` | OLD 橙框 / NEW 青框 | 播放或暂停时切换外参 |
+| `Space` | 在 OLD 和 NEW 间切换 | 暂停 / 继续 |
+| `t` · `a` | 切换一次 · 开关 2 秒自动交替 | 同左 |
+| `←` / `→` 或 `j` / `l` | — | 后退 / 前进 1 s |
+| `[` / `]` | — | 后退 / 前进 5 s |
+| `,` / `.` | — | 暂停并后退 / 前进 0.1 s |
+| `-` / `=` 或 `+` | — | 减速 / 加速，档位为 0.25、0.5、1、2 倍 |
+| `r` | — | 回到起点重新播放 |
+| `q` | 退出并关闭 RViz2 | 退出并关闭 RViz2 |
 
 ---
+
+<a id="debug"></a>
 
 ## 6. 底层分阶段标定与诊断 CLI（研发排查）
 
@@ -271,28 +294,54 @@ python3 scripts/rviz/offline_ab_rviz.py \
 
 ---
 
+<a id="faq"></a>
+
 ## 7. 常见问题排查 (FAQ)
 
-### Q1：运行 `scripts/launch_gui.py` 报错缺少 Tk 或无法打开窗口
+<details>
+<summary>Q1：运行 scripts/launch_gui.py 报错缺少 Tk 或无法打开窗口</summary>
+
 - 安装系统 Tk：`sudo apt install python3-tk fonts-noto-cjk`；
 - WSL2 需启用 WSLg（检查 `echo $DISPLAY` 应为 `:0`），无桌面服务器环境可通过 `xvfb-run -a python3 ...` 运行自动化脚本或仅使用 `scripts/run_calibration.py`。
 
-### Q2：读取动态录包时报 `No module named 'autoware_vehicle_msgs'` 或 `No module named 'mcap'`
+</details>
+
+<details>
+<summary>Q2：读取动态录包时报 No module named 'autoware_vehicle_msgs' 或 No module named 'mcap'</summary>
+
 - `mcap` 缺失：执行 `pip3 install --user mcap lz4 zstandard` 或设置 `export APS_PYTHON_DEPS=/path/to/.deps`；
 - `autoware_vehicle_msgs` 缺失：配置包含该 ROS 2 消息包的工作空间 `export APS_ROS_OVERLAY=/path/to/autoware_ws/install/local_setup.bash`，再执行 `source scripts/env.sh`。
 
-### Q3：标定输入录包在只读目录中报错 `Calibration output is inside a read-only source`
+</details>
+
+<details>
+<summary>Q3：标定输入录包在只读目录中报错 Calibration output is inside a read-only source</summary>
+
 - 传入外部可写输出目录即可：`./scripts/run_calibration.py <readonly_bag> --output-dir outputs/my_run`。流水线会自动将所有中间缓存与交付文件重定向至 `--output-dir`，不修改原录包目录。
 
-### Q4：GUI 验收表提示「各雷达健康度 警告」（某颗 Airy 俯仰偏差或弯曲超限）
+</details>
+
+<details>
+<summary>Q4：GUI 验收表提示「各雷达健康度 警告」（某颗 Airy 俯仰偏差或弯曲超限）</summary>
+
 - 这通常是雷达自身硬件/固件角度表异常（例如某颗 Airy 固件版本落后或 `cfg_v` 为全零导致 96 通道逐线仰角偏置），**并非单纯调参可修复**。请先核查该颗雷达的固件版本、出厂角度标定配置（DIFOP/Web 配置页）与机械安装，恢复正常后再重新录包标定。
 
-### Q5：静态靶标复验出现某对超限（如 `5.05 cm WARN`）或弱面警告
+</details>
+
+<details>
+<summary>Q5：静态靶标复验出现某对超限（如 5.05 cm WARN）或弱面警告</summary>
+
 - 双击总览中的「静态靶标复验」进入 3D 视图，观察该段 ROI 框是否混入了支架立柱、地面或周边杂点；
 - 在右侧适当收缩 6 个 ROI 边界后点击「按当前 ROI 重算指标」，满意后会自动保存至 `roi_overrides.json` 供后续复用；
 - 若某面内点 `< 100`，说明停车位置偏远或部分遮挡，建议参考另一视角完整段或在更近位置（`x ∈ [1.5, 3.5] m`）重采。
 
-### Q6：`remote_rviz.sh` 启动后 RViz2 看不到车端点云
+</details>
+
+<details>
+<summary>Q6：remote_rviz.sh 启动后 RViz2 看不到车端点云</summary>
+
 - 检查 Windows 管理员 PowerShell 是否已按 [scripts/rviz/README.md](../scripts/rviz/README.md) 放行了车端网段到 WSL 的入站 UDP 规则；
 - 确认替换 `cyclonedds.xml` 后已重启车端 Autoware/prelaunch 服务；
 - 确认车端运行正常且 `/sensing/lidar/{top,front,left,right}/pointcloud_raw_ex` 有数据输出。
+
+</details>
