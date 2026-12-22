@@ -93,12 +93,16 @@ def read_scans(bag, tracks, selected, velocities):
         msg = deserialize_message(raw, PointCloud2)
         stamp = msg.header.stamp
         time = stamp.sec * 1_000_000_000 + stamp.nanosec + MIDPOINT_NS
-        index = expected[sensor].pop(time, None)
+        index = expected[sensor].get(time)
         if index is None:
             continue
         if msg.header.frame_id != FRAMES[sensor]:
             raise ValueError(f"{bag.name} {sensor}: unexpected frame {msg.header.frame_id}")
-        points, offsets = unpack_timed_pc2(msg, 22 if sensor == "top" else 18)
+        try:
+            points, offsets = unpack_timed_pc2(msg, 22 if sensor == "top" else 18)
+        except ValueError:
+            continue
+        expected[sensor].pop(time)
         keep = np.einsum("ij,ij->i", points, points) >= 0.25**2
         points = deskew_points(points[keep], offsets[keep], *velocities[sensor][index])
         patches, normals = extract_planar_patches(points)

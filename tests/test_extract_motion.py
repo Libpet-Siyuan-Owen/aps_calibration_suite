@@ -100,6 +100,20 @@ class MotionFrameTests(unittest.TestCase):
         np.testing.assert_allclose(data.gyro[:, 1:4],
                                    np.tile(data.imu_prior[:3, :3] @ self.rates, (100, 1)))
 
+    def test_imu_gap_remains_fatal(self):
+        def interrupted(bag, topics):
+            imu_count = 0
+            for topic, data in self.messages(bag, topics):
+                if topic == motion.IMU:
+                    imu_count += 1
+                    if imu_count in (6, 7):  # 120 ms between the surviving samples
+                        continue
+                yield topic, data
+
+        with (patch.object(motion, "messages", side_effect=interrupted),
+              self.assertRaisesRegex(ValueError, "IMU 数据间隔超过 100 ms")):
+            motion.motion_data(Path("sample"))
+
     def test_motion_data_rejects_empty_or_mixed_imu_frame_ids(self):
         self.frame = ""
         with patch.object(motion, "messages", side_effect=self.messages):

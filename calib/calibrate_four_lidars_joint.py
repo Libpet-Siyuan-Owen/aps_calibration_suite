@@ -773,6 +773,7 @@ def extract_patch_batch(batch, scans=None):
     if scans is None:
         scans = _patch_scans
     result = []
+    seen = set()
     for topic, raw in batch:
         sensor = TOPICS[topic]
         scan = deserialize_message(raw, PointCloud2)
@@ -782,9 +783,15 @@ def extract_patch_batch(batch, scans=None):
         if entry is None:
             continue
         index, velocity = entry
+        if (sensor, index) in seen:
+            continue
         if scan.header.frame_id != FRAMES[sensor]:
             raise ValueError(f"{sensor}: unexpected frame {scan.header.frame_id}")
-        points, offsets = unpack_timed_pc2(scan, PATCH_MAX_RANGE_M[sensor])
+        try:
+            points, offsets = unpack_timed_pc2(scan, PATCH_MAX_RANGE_M[sensor])
+        except ValueError:
+            continue
+        seen.add((sensor, index))
         keep = np.einsum("ij,ij->i", points, points) >= PATCH_MIN_RANGE_M**2
         points = deskew_points(points[keep], offsets[keep], *velocity)
         result.append((sensor, index, extract_planar_patches(points)))
@@ -841,6 +848,7 @@ def read_patches(store, tracks, velocities, *, workers=1, rebuild=False, timings
     clouds = {s: {} for s in SENSORS}
     for batch in patch_batches(bag, scans, workers):
         for sensor, index, patches in batch:
+            # Batches arrive in MCAP order. Keep the first valid scan across workers.
             clouds[sensor].setdefault(index, patches)
     if any(clouds[s].keys() != velocities[s].keys() for s in SENSORS):
         raise ValueError(f"{bag.name}: qualified timestamps missing in MCAP")

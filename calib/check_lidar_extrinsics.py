@@ -1,5 +1,6 @@
 """Compare four independent point-cloud odometries with two LiDAR extrinsic sets."""
 import argparse
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from itertools import combinations
 import json
@@ -173,6 +174,21 @@ def native_ground(points, sensor):
     return coeff / np.linalg.norm(coeff[:3])
 
 
+def check_skipped_scans(bag, sensor, counts, total, *, min_valid=0):
+    """Check a single sensor before publishing its track or motion cache."""
+    skipped = sum(counts.values())
+    valid = total - skipped
+    if not skipped and valid >= min_valid:
+        return
+    details = (f"skipped={skipped}/{total} zero_stamp={counts['zero_stamp']} "
+               f"non_increasing={counts['non_increasing']} bad_points={counts['bad_points']}")
+    if valid < min_valid:
+        raise ValueError(f"{bag.name} {sensor}: insufficient scans ({valid} < {min_valid}), {details}")
+    if skipped > 5 and skipped / total > 0.10:
+        raise ValueError(f"{bag.name} {sensor}: too many skipped scans, {details}")
+    print(f"WARNING {bag.name} {sensor}: {details}", flush=True)
+
+
 def lidar_odometry(bag, sensor, cache, key):
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import PointCloud2
@@ -183,21 +199,35 @@ def lidar_odometry(bag, sensor, cache, key):
     local = []
     pose = np.eye(4)
     omega, velocity = np.zeros((2, 3))
+    skipped = Counter()
+    restart = False
     for _, raw in bag_messages(bag, [topic]):
         msg = deserialize_message(raw, PointCloud2)
         if msg.header.frame_id != FRAMES[sensor]:
             raise ValueError(f"{bag.name} {sensor}: unexpected frame {msg.header.frame_id}")
         stamp = msg.header.stamp
+        if stamp.sec == 0 and stamp.nanosec == 0:
+            skipped["zero_stamp"] += 1
+            restart = True
+            continue
         time = stamp.sec * 1_000_000_000 + stamp.nanosec + MIDPOINT_NS
         gap = time - times[-1] if times else 0
         if times and gap <= 0:
-            raise ValueError(f"{bag.name} {sensor}: non-increasing scan timestamps")
+            skipped["non_increasing"] += 1
+            restart = True
+            continue
+        try:
+            points, offsets = unpack_timed_pc2(msg, max_range)
+        except ValueError:
+            skipped["bad_points"] += 1
+            restart = True
+            continue
         dt = gap * 1e-9
-        flag = BOOTSTRAP if not times else GAP if gap > MAX_GAP_NS else 0
+        flag = BOOTSTRAP if not times else GAP if restart or gap > MAX_GAP_NS else 0
+        restart = False
         if flag:
             local.clear()
             omega, velocity = np.zeros((2, 3))
-        points, offsets = unpack_timed_pc2(msg, max_range)
         in_range = np.einsum("ij,ij->i", points, points) >= 0.25**2
         points, offsets = points[in_range], offsets[in_range]
         scan = deskew_points(points, offsets, omega, velocity)
@@ -242,8 +272,7 @@ def lidar_odometry(bag, sensor, cache, key):
         if len(times) % 200 == 0:
             print(bag.name, sensor, len(times), "scans", flush=True)
 
-    if len(times) < 15:
-        raise ValueError(f"{bag.name} {sensor}: insufficient scans")
+    check_skipped_scans(bag, sensor, skipped, len(times) + sum(skipped.values()), min_valid=15)
     save_cache(cache, key=key, times_ns=times, poses=poses, quality=quality,
                flags=flags, ground_times_ns=np.asarray(ground_times, dtype=np.int64),
                planes=np.asarray(planes).reshape(-1, 4))

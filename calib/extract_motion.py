@@ -1,6 +1,6 @@
 """Extract time-stamped odometry and ground observations from an APS MCAP bag."""
 import argparse
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 from .align_relative_3d import (apply_tf, deskew_points, extract_planar_patches,
                                 point_pool, register, unpack_timed_pc2)
 from .calibrate_flat_ground import SENSORS, TOPICS, FRAMES, VEL_TOPIC, fit_ground_plane, pose_to_mat
-from .check_lidar_extrinsics import KIT, bag_messages as messages, inverse, transform
+from .check_lidar_extrinsics import KIT, bag_messages as messages, check_skipped_scans, inverse, transform
 
 IMU = "/sensors/imu/data"
 
@@ -151,19 +151,36 @@ def _extract(bag, output, relative, pure, workers, pool):
     track, quality = [], []
     pose = np.eye(4)
     last_scan = -np.inf
+    top_total = 0
+    top_skipped = Counter()
     for topic, data in messages(bag, list(TOPICS)):
         s = TOPICS[topic]
         msg = deserialize_message(data, PointCloud2)
         if msg.header.frame_id != FRAMES[s]:
             raise ValueError(f"{s} 点云 frame 不匹配")
-        t = stamp(msg.header) + 0.05
+        if s == "top":
+            top_total += 1
+        scan_stamp = stamp(msg.header)
+        if scan_stamp == 0:
+            if s == "top":
+                top_skipped["zero_stamp"] += 1
+            continue
+        t = scan_stamp + 0.05
+        if s == "top" and t <= last_scan:
+            top_skipped["non_increasing"] += 1
+            continue
         if not pure and (t < max(gyro[0, 0], wheels[0, 0]) or t > min(gyro[-1, 0], wheels[-1, 0])):
             continue
         sample = t - last[s] >= 0.48
         use_scan = s == "top" and (pure or t - last_scan >= 0.18)
         if not (sample or use_scan):
             continue
-        points, offsets = unpack_timed_pc2(msg, 22 if s == "top" else 6)
+        try:
+            points, offsets = unpack_timed_pc2(msg, 22 if s == "top" else 6)
+        except ValueError:
+            if s == "top":
+                top_skipped["bad_points"] += 1
+            continue
         if sample:
             last[s] = t
             w = np.interp(t, wheels[:, 0], wheels[:, 3])
@@ -212,6 +229,7 @@ def _extract(bag, output, relative, pure, workers, pool):
         if len(track) % 100 == 0:
             print("top poses", len(track), "t", round(t-origin, 1), flush=True)
 
+    check_skipped_scans(bag, "top", top_skipped, top_total)
     if len(track) < 15:
         raise ValueError("顶雷达有效轨迹不足")
     wheels[:, 0] -= origin
