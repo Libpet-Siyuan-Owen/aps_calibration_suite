@@ -11,10 +11,32 @@
 </p>
 
 <p align="center">
-  <a href="#setup">安装</a> · <a href="#collect">8 字采集</a> · <a href="#pipeline">架构</a> · <a href="#start">快速上手</a> · <a href="#rviz">RViz2 验收</a> · <a href="#delivery">交付</a> · <a href="#gates">质量门禁</a> · <a href="#tree">目录</a>
+  <a href="#record">录包指令</a> · <a href="#setup">安装</a> · <a href="#collect">8 字采集</a> · <a href="#pipeline">架构</a> · <a href="#start">快速上手</a> · <a href="#rviz">RViz2 验收</a> · <a href="#delivery">交付</a> · <a href="#gates">质量门禁</a> · <a href="#tree">目录</a>
 </p>
 
 **APS Calibration Suite** 为 APS 无人车提供「一包两标 + 四停复验」。用一个三面体靶标，录制一段 **60–120 秒的 8 字路线**，在起点、两次过靶和终点各停稳一次。动态段联合标定四雷达、IMU、`base_link` 和轮速内参，四段静止数据用于地面检查、传感器体检和靶标复验。
+
+<a id="record"></a>
+
+### 现场采集包指令（先 `source /opt/ros/humble/setup.bash`）
+
+```bash
+ros2 bag record -s mcap --max-cache-size 1073741824 \
+  -o "base2sensorkit_$(date +%Y%m%d_%H%M%S)" \
+  /sensing/lidar/front/pointcloud_raw_ex \
+  /sensing/lidar/left/pointcloud_raw_ex \
+  /sensing/lidar/right/pointcloud_raw_ex \
+  /sensing/lidar/top/pointcloud_raw_ex \
+  /vehicle/status/velocity_status \
+  /sensors/imu/data \
+  /tf_static \
+  /tf
+```
+
+> [!TIP]
+> - `--max-cache-size 1073741824` 将写盘内存缓存设为 **1 GiB**，防止四路高吞吐原始点云在磁盘写入抖动时发生丢帧或时间戳异常。
+> - `-s mcap` 输出 MCAP 录包（支持时间索引快速跳转），`-o` 按当前时间自动创建 `base2sensorkit_YYYYMMDD_HHMMSS` 目录（建议先进入 `~/calib_bags/<车号>`）。
+> - 必录 8 个话题：4 路原始点云、轮速、IMU、`/tf_static` 与 `/tf`；具体 8 字路线与四停要求见下方 [8 字采集与靶标布置](#collect)。
 
 | 现场任务 | 从这里开始 |
 |---|---|
@@ -123,14 +145,16 @@ python3 -m unittest discover -s tests -v
 source /opt/ros/humble/setup.bash
 mkdir -p ~/calib_bags/aps003 && cd ~/calib_bags/aps003
 
-ros2 bag record -s mcap -o "base2sensorkit_$(date +%Y%m%d_%H%M%S)" \
+ros2 bag record -s mcap --max-cache-size 1073741824 \
+  -o "base2sensorkit_$(date +%Y%m%d_%H%M%S)" \
   /sensing/lidar/front/pointcloud_raw_ex \
   /sensing/lidar/left/pointcloud_raw_ex \
   /sensing/lidar/right/pointcloud_raw_ex \
   /sensing/lidar/top/pointcloud_raw_ex \
-  /sensors/imu/data \
   /vehicle/status/velocity_status \
-  /tf /tf_static
+  /sensors/imu/data \
+  /tf_static \
+  /tf
 ```
 
 录包完成后用 `ros2 bag info <bag_dir>` 核查：
