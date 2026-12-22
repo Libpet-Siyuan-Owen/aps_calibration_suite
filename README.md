@@ -36,7 +36,8 @@ ros2 bag record -s mcap --max-cache-size 1073741824 \
 > [!TIP]
 > - `--max-cache-size 1073741824` 将写盘内存缓存设为 **1 GiB**，防止四路高吞吐原始点云在磁盘写入抖动时发生丢帧或时间戳异常。
 > - `-s mcap` 输出 MCAP 录包（支持时间索引快速跳转），`-o` 按当前时间自动创建 `base2sensorkit_YYYYMMDD_HHMMSS` 目录（建议先进入 `~/calib_bags/<车号>`）。
-> - 必录 8 个话题：4 路原始点云、轮速、IMU、`/tf_static` 与 `/tf`；具体 8 字路线与四停要求见下方 [8 字采集与靶标布置](#collect)。
+> - 必录 8 个话题：4 路原始点云、轮速、IMU、`/tf_static` 与 `/tf`；路线与四停要求见 [8 字采集与靶标布置](#collect)。
+> - 第一次录包可先看 [现场实拍视频教程](#video)，对照两张机位图确认车头朝向和停车距离。
 
 | 现场任务 | 从这里开始 |
 |---|---|
@@ -158,8 +159,45 @@ ros2 bag record -s mcap --max-cache-size 1073741824 \
 ```
 
 录包完成后用 `ros2 bag info <bag_dir>` 核查：
-- 四路 `sensor_msgs/msg/PointCloud2`、`/sensors/imu/data`、`/vehicle/status/velocity_status` 与 `/tf_static` 消息数均大于 0；
+- 四路 `sensor_msgs/msg/PointCloud2`、`/sensors/imu/data`、`/vehicle/status/velocity_status`、`/tf_static` 与 `/tf` 的消息数均大于 0；
 - 四路点云的 `frame_id` 对应 `rslidar_airy_front`、`rslidar_airy_left`、`rslidar_airy_right`、`rslidar`，且 `/tf_static` 能连通 `base_link → sensor_kit_base_link → 各雷达 / IMU`（支持 `rslidar_airy_front_imu` 等多跳挂载）。
+
+<a id="video"></a>
+
+### 3. 现场录包实拍教程与过靶机位参考
+
+<p align="center">
+  <a href="docs/assets/field_recording_tutorial.mp4"><img src="docs/assets/field_recording_poster.jpg" width="800" alt="现场录包实拍视频教程"></a>
+</p>
+<p align="center">
+  <a href="docs/assets/field_recording_tutorial.mp4">观看或下载 MP4</a> · 01:49 · 480p · 4.97 MB · 现场原声与双行中文字幕 · <a href="docs/assets/field_recording_tutorial.srt">下载 SRT 字幕</a>
+</p>
+
+**精剪视频章节时间轴速查表**
+
+时间按成片取整到所在秒。加速段和机位图静音，实际录包时四次停车都要静止 **3–5 秒**。
+
+| 时间 | 章节 | 操作要点 |
+|:---:|---|---|
+| 00:00 | 片头 | 一包两标与四停复验 |
+| 00:02 | 基准对齐 | 车身平行地砖缝，记下主动轮、标记线与柱脚的位置 |
+| 00:19 | ① 开头静止 | 启动录包，保持静止 |
+| 00:27 | 平稳起步 | 缓慢匀速推行，00:33 起以 1.6× 播放 |
+| 00:38 | ② 去程过靶 | 靶标在右前方时停车，00:50 查看前、顶、右雷达共视机位 |
+| 00:52 | 8 字绕柱 | 充分左转、右转和直行，01:07 起以 2.5× 播放 |
+| 01:14 | ③ 回程过靶 | 靶标在左前方时停车，01:23 查看前、左、顶雷达共视机位 |
+| 01:25 | 完成回环 | 以 2.6× 播放另一侧转弯和返回平地的过程 |
+| 01:36 | ④ 结尾静止 | 停稳 3–5 秒后，按 `Ctrl+C` 结束录包 |
+| 01:46 | 录后核查 | 用 `ros2 bag info` 确认 8 路话题的消息数均大于 0 |
+
+**两次过靶静止实拍参考图**
+
+以车头朝向判断左右。实拍先右后左，上方路线图先左后右。两种顺序都可以，关键是两次停车分别让左右两侧雷达看清靶标，合计覆盖 **5 对共视雷达**。
+
+| ② 去程 · 靶标在右前方 | ③ 回程 · 靶标在左前方 |
+|:---:|:---:|
+| [![去程右前方停车，前、顶、右雷达共视](docs/assets/stop_front_right_top.jpg)](docs/assets/stop_front_right_top.jpg) | [![回程左前方停车，前、左、顶雷达共视](docs/assets/stop_front_left_top.jpg)](docs/assets/stop_front_left_top.jpg) |
+| 前 / 顶 / 右 · 距靶标 2–3 m | 前 / 左 / 顶 · 距靶标 2–3 m |
 
 ---
 
@@ -477,11 +515,16 @@ aps_calibration_suite/
 ├── docs/
 │   ├── METRICS_AND_GATES.md                  # 全指标计算口径、门禁阈值与验收判定细则
 │   ├── SCRIPTS.md                            # 全套脚本、CLI 参数、环境变量与 FAQ 手册
-│   └── assets/                               # Banner、采集、架构与 RViz2 矢量图
+│   └── assets/                               # 矢量图、现场教程与机位参考图
 │       ├── banner.svg
+│       ├── field_recording_poster.jpg
+│       ├── field_recording_tutorial.mp4
+│       ├── field_recording_tutorial.srt
 │       ├── figure8_collection.svg
 │       ├── pipeline_architecture.svg
-│       └── rviz_workflow.svg
+│       ├── rviz_workflow.svg
+│       ├── stop_front_left_top.jpg
+│       └── stop_front_right_top.jpg
 ├── gui/                                      # 面向一线人员的统一桌面 GUI（Tkinter + Matplotlib）
 │   ├── __init__.py
 │   ├── app.py                                # 主窗口、后台任务进度、5 页总览与交付防呆
