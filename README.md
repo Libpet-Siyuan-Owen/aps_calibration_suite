@@ -21,6 +21,7 @@
 
 | 交付文件名 | 训练包 | 盲测包 | SHA-256 (前10位) | 选用理由与关键指标 |
 |---|---|---|---|---|
+| [`aps001_calibrated_tf_static.yaml`](extrinsics/aps001_calibrated_tf_static.yaml) | `base2sensorkit_20261223_141207` | `-` | `626e67782a` | 12/23 新增（原命名 `aps000`） |
 | [`aps002_calibrated_tf_static.yaml`](extrinsics/aps002_calibrated_tf_static.yaml) | `base2sensorkit_20261222_181441` | `base2sensorkit_20261222_181621` | `7d30841e83` | 优于181621：p2p 27.8mm、bl盲测 0.59cm/0.91cm/s、Phase14复验靶标6/6 PASS (mean 2.12cm) |
 | [`aps003_calibrated_tf_static.yaml`](extrinsics/aps003_calibrated_tf_static.yaml) | `base2sensorkit_20261217_142311` | `base2sensorkit_20261217_142125` | `68511e043a` | overall=PASS：p2p 30.6mm、bl盲测 0.74cm、靶标9/9 PASS (max 3.2cm) |
 | [`aps005_calibrated_tf_static.yaml`](extrinsics/aps005_calibrated_tf_static.yaml) | `base2sensorkit_20261217_174057` | `-` | `22d635e0ab` | overall=PASS：p2p 28.0mm、bl自检 0.52cm/0.94cm/s、靶标6/6 PASS (max 3.5cm) |
@@ -31,9 +32,10 @@
 | [`aps015_calibrated_tf_static.yaml`](extrinsics/aps015_calibrated_tf_static.yaml) | `base2sensorkit_20261215_163951` | `base2sensorkit_20261215_164151` | `b11c194fa9` | 优于164151：p2p 29.9mm、bl盲测 0.64cm、靶标5/6 PASS (替换原桌面12/15旧版) |
 | [`aps016_calibrated_tf_static.yaml`](extrinsics/aps016_calibrated_tf_static.yaml) | `base2sensorkit_20261215_152808` | `base2sensorkit_20261215_152607` | `c924454915` | overall=PASS，优于152607：p2p 31.4mm、bl盲测 0.51cm、靶标6/6 PASS (替换原桌面12/15旧版) |
 | [`aps017_calibrated_tf_static.yaml`](extrinsics/aps017_calibrated_tf_static.yaml) | `base2sensorkit_20261215_170822` | `base2sensorkit_20261215_171013` | `8bb50e37f0` | 优于171013：p2p 31.5mm、bl盲测 0.50cm、靶标5/6 PASS (替换原桌面12/15旧版) |
-| [`aps019_calibrated_tf_static.yaml`](extrinsics/aps019_calibrated_tf_static.yaml) | `base2sensorkit_20261215_143044` | `base2sensorkit_20261215_142616` | `d8cdf1a885` | 12/15批次最优（优于142616）：p2p 30.0mm、bl盲测 0.56cm (另见12/22新批次 aps019_nolabel) |
-| [`aps019_nolabel_calibrated_tf_static.yaml`](extrinsics/aps019_nolabel_calibrated_tf_static.yaml) | `base2sensorkit_20261222_183257` | `base2sensorkit_20261222_183431` | `925c8667cc` | 12/22新批次最优（优于183431）：p2p 29.3mm、bl盲测 0.61cm/0.97cm/s、靶标5/6 PASS (mean 2.64cm)、健康度全PASS |
+| [`aps019_calibrated_tf_static.yaml`](extrinsics/aps019_calibrated_tf_static.yaml) | `base2sensorkit_20261215_143044` | `base2sensorkit_20261215_142616` | `d8cdf1a885` | 12/15批次最优（优于142616）：p2p 30.0mm、bl盲测 0.56cm (另见12/22新批次 `aps010`) |
+| [`aps010_calibrated_tf_static.yaml`](extrinsics/aps010_calibrated_tf_static.yaml) | `base2sensorkit_20261222_183257` | `base2sensorkit_20261222_183431` | `925c8667cc` | 12/22新批次最优（优于183431）：p2p 29.3mm、bl盲测 0.61cm/0.97cm/s、靶标5/6 PASS (mean 2.64cm)、健康度全PASS |
 | [`aps023_calibrated_tf_static.yaml`](extrinsics/aps023_calibrated_tf_static.yaml) | `base2sensorkit_20261215_175354` | `base2sensorkit_20261215_175531` | `f4288c3c74` | overall=PASS：p2p 31.4mm、bl盲测 0.47cm、靶标6/6 PASS (替换原桌面12/15旧版) |
+| [`aps025_calibrated_tf_static.yaml`](extrinsics/aps025_calibrated_tf_static.yaml) | `base2sensorkit_20261223_141207` | `-` | `35cde05581` | 由团队补充（与原 `aps000`/`aps001` 同参） |
 
 ---
 
