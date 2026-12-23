@@ -4,6 +4,7 @@ import ctypes as c
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
+import struct
 import subprocess
 from threading import Thread
 
@@ -157,6 +158,8 @@ class X11Topmost:
             raise OSError("Cannot connect to XWayland")
         try:
             x.xcb_query_tree_reply.restype = c.c_void_p
+            x.xcb_get_window_attributes_reply.restype = c.c_void_p
+            x.xcb_translate_coordinates_reply.restype = c.c_void_p
             reply = x.xcb_query_tree_reply(conn, x.xcb_query_tree(conn, self.frame), None)
             if not reply:
                 raise OSError("Missing WSLg window frame")
@@ -170,12 +173,40 @@ class X11Topmost:
             self.keys = self._keycodes()
             self.enabled = False
             self.pending = None
+            self.drag = None
+            self._install_caption()
+            self._sync_stack()
             self.fd = x.xcb_get_file_descriptor(conn)
             panel.tk.createfilehandler(self.fd, 2, self._events)  # tk.READABLE
-            self._raise()
+            self._schedule_drain()
         except Exception:
             x.xcb_disconnect(conn)
             raise
+
+    def _sync_stack(self, changed=None):
+        # QueryTree lists siblings bottom first. At startup consider all
+        # viewable managed frames, then only those that just changed.
+        x, conn = self.x, self.conn
+        reply = x.xcb_query_tree_reply(conn, x.xcb_query_tree(conn, self.root), None)
+        if not reply:
+            return
+        count = c.c_uint16.from_address(reply + 16).value
+        stack = (c.c_uint32 * count).from_address(reply + 32)[:]
+        self.free(reply)
+        if self.frame not in stack:
+            return
+        for window in reversed(stack[stack.index(self.frame) + 1:]):
+            if changed is not None and window not in changed:
+                continue
+            attrs = x.xcb_get_window_attributes_reply(
+                conn, x.xcb_get_window_attributes(conn, window), None)
+            if attrs:
+                # map_state == Viewable, override_redirect == False
+                managed = c.string_at(attrs + 26, 2) == bytes((2, 0))
+                self.free(attrs)
+                if managed:
+                    self._raise()
+                    break
 
     def _raise(self):
         x, conn = self.x, self.conn
@@ -185,6 +216,59 @@ class X11Topmost:
         x.xcb_configure_window(conn, self.frame, 1 << 6, off)
         x.xcb_change_window_attributes(conn, self.frame, 1 << 9, off)
         x.xcb_flush(conn)
+
+    def _install_caption(self):
+        # WSLg exposes Weston's title as HTCLIENT. When another surface
+        # owns Weston focus the native move may never start. An InputOnly
+        # child gives just the title text its own implicit pointer grab.
+        x, conn = self.x, self.conn
+        cookie = x.xcb_translate_coordinates(conn, self.panel.winfo_id(), self.frame, 0, 0)
+        reply = x.xcb_translate_coordinates_reply(conn, cookie, None)
+        if not reply:
+            raise OSError("Missing WSLg client")
+        side, top = struct.unpack("=hh", c.string_at(reply + 12, 4))
+        self.free(reply)
+        self.caption = None
+        height = top - side  # symmetric frame borders plus title at the top
+        if height <= 0 or side < 0:
+            return
+        self.caption_x = side + 2 * height
+        self.caption_y = side
+        self.reserved = 2 * side + 6 * height  # icon and window controls
+        self.frame_width = self.panel.winfo_width() + 2 * side
+        self.caption = x.xcb_generate_id(conn)
+        attrs = (c.c_uint32 * 2)(1, 4 | 8 | 256)  # override, press/release and Button1Motion
+        x.xcb_create_window(conn, 0, self.caption, self.frame, self.caption_x, side,
+                            max(1, self.frame_width - self.reserved), height, 0, 2, 0,
+                            (1 << 9) | (1 << 11), attrs)
+        x.xcb_map_window(conn, self.caption)
+
+    def _resize_caption(self, width):
+        if self.caption and width != self.frame_width:
+            self.frame_width = width
+            size = c.c_uint32(max(1, width - self.reserved))
+            self.x.xcb_configure_window(self.conn, self.caption, 4, c.byref(size))
+            self.x.xcb_flush(self.conn)
+
+    def _title_event(self, event):
+        kind, button = event[:2]
+        if kind != 6 and button != 1:
+            return
+        rx, ry, local_x, local_y = struct.unpack_from("=hhhh", event, 20)
+        if kind == 4:
+            if not self.panel.tk.call("grab", "current", self.panel):
+                # Weston includes a 32 X-pixel shadow in frame coordinates
+                # but excludes it from client move requests. Anchor once,
+                # independent of delayed ConfigureNotify and Windows DPI.
+                self.drag = (self.caption_x + local_x - 32, self.caption_y + local_y - 32)
+                self.last_pointer = (rx, ry)
+        elif self.drag:
+            dx, dy = self.drag
+            if (rx, ry) != self.last_pointer:
+                self.panel.geometry(f"+{rx - dx}+{ry - dy}")
+                self.last_pointer = (rx, ry)
+            if kind == 5:
+                self.drag = None
 
     def _keycodes(self):
         # Resolve only the panel accelerators using the server's keymap.
@@ -226,7 +310,7 @@ class X11Topmost:
         self.x.xcb_flush(self.conn)
 
     def _events(self, *_):
-        changed = False
+        changed = set()
         for _ in range(128):
             ptr = self.x.xcb_poll_for_event(self.conn)
             if not ptr:
@@ -238,17 +322,25 @@ class X11Topmost:
                 key = self.keys.get(event[1])
                 if key and self.panel._route_shortcuts():
                     self.panel.shortcuts[key].invoke()
+            elif kind in (4, 5, 6) and struct.unpack_from("=I", event, 12)[0] == self.caption:
+                self._title_event(event)
             elif kind in (19, 22):  # MapNotify, ConfigureNotify
-                # Ignore override-redirect popups and our own restacks.
-                if not event[12 if kind == 19 else 26]:
-                    changed = True
+                window = struct.unpack_from("=I", event, 8)[0]
+                if window == self.frame:
+                    if kind == 22:
+                        self._resize_caption(struct.unpack_from("=H", event, 20)[0])
+                elif not event[12 if kind == 19 else 26]:
+                    changed.add(window)
         else:
-            # XCB may have buffered more events even when its fd is no
-            # longer readable. Resume after giving Tk input a turn.
-            if self.pending is None:
-                self.pending = self.panel.after(1, self._resume)
+            self._schedule_drain()
         if changed and not self.panel.tk.call("grab", "current", self.panel):
-            self._raise()
+            self._sync_stack(changed)
+            self._schedule_drain()
+
+    def _schedule_drain(self):
+        # Waiting for an XCB reply can buffer events and clear fd readiness.
+        if self.pending is None:
+            self.pending = self.panel.after(1, self._resume)
 
     def _resume(self):
         self.pending = None

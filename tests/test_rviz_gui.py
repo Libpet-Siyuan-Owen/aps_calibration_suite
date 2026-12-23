@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -369,28 +370,106 @@ class RailTests(unittest.TestCase):
             proc.stdin.close.assert_called_once()
             popen.return_value.__exit__.assert_called_once()
 
-    def test_x11_restack_only_managed_frames_without_focus(self):
+    def _sync(self):
         sync = X11Topmost.__new__(X11Topmost)
         sync.x, sync.panel, sync.free = Mock(), Mock(), Mock()
-        sync.conn, sync.frame = 1, 123
+        sync.conn, sync.frame, sync.root = 1, 123, 5
+        sync.fd = 42
+        sync.pending = sync.drag = sync.caption = None
         sync.panel.tk.call.return_value = ""
+        return sync
 
-        def dispatch(*events):
-            buffers = [ctypes.create_string_buffer(bytes(e)) for e in events]
-            sync.x.xcb_poll_for_event.side_effect = [*map(ctypes.addressof, buffers), None]
-            sync._events()
+    def _dispatch(self, sync, *events):
+        buffers = [ctypes.create_string_buffer(bytes(e), 32) for e in events]
+        sync.x.xcb_poll_for_event.side_effect = [*map(ctypes.addressof, buffers), None]
+        sync._events()
 
-        dispatch([19] + [0] * 11 + [1], [22] + [0] * 25 + [1])
+    def test_x11_restack_only_managed_frames_without_focus(self):
+        sync = self._sync()
+        tree = ctypes.create_string_buffer(40)
+        attrs = ctypes.create_string_buffer(44)
+        sync.x.xcb_query_tree_reply.return_value = ctypes.addressof(tree)
+        sync.x.xcb_get_window_attributes_reply.return_value = ctypes.addressof(attrs)
+        struct.pack_into("=H", tree, 16, 2)
+        struct.pack_into("=II", tree, 32, 123, 456)
+        mapped = struct.pack("=B7xI", 19, 456)
+        configured = struct.pack("=B7xI", 22, 456)
+        self._dispatch(sync, mapped + bytes([1]), configured + bytes(14) + bytes([1]))
+        sync.x.xcb_query_tree.assert_not_called()
+        for state, override in ((0, 0), (2, 1)):
+            struct.pack_into("=BB", attrs, 26, state, override)
+            self._dispatch(sync, mapped)
         sync.x.xcb_configure_window.assert_not_called()
-        dispatch([19], [22])
+        struct.pack_into("=BB", attrs, 26, 2, 0)
+        self._dispatch(sync, mapped, configured)
         sync.x.xcb_configure_window.assert_called_once()
         self.assertEqual(sync.x.xcb_configure_window.call_args.args[:3], (1, 123, 64))
         changes = sync.x.xcb_change_window_attributes.call_args_list
         self.assertEqual([c.args[3]._obj.value for c in changes], [1, 0])
         sync.x.xcb_set_input_focus.assert_not_called()
         sync.panel.tk.call.return_value = ".dialog"
-        dispatch([19])
+        self._dispatch(sync, mapped)
         sync.x.xcb_configure_window.assert_called_once()
+
+    def test_own_configure_and_lower_sibling_never_toggle_override(self):
+        sync = self._sync()
+        sync.caption, sync.frame_width, sync.reserved = 99, 640, 202
+        self._dispatch(sync, struct.pack("=B7xI", 19, 123),
+                       struct.pack("=B7xI8xH", 22, 123, 640))
+        sync.x.xcb_query_tree.assert_not_called()
+        sync.x.xcb_configure_window.assert_not_called()
+        self._dispatch(sync, struct.pack("=B7xI8xH", 22, 123, 710))
+        resize = sync.x.xcb_configure_window.call_args.args
+        self.assertEqual(resize[:3], (1, 99, 4))
+        self.assertEqual(resize[3]._obj.value, 508)
+        tree = ctypes.create_string_buffer(44)
+        struct.pack_into("=H14xIII", tree, 16, 3, 456, 123, 999)
+        sync.x.xcb_query_tree_reply.return_value = ctypes.addressof(tree)
+        self._dispatch(sync, struct.pack("=B7xI", 22, 456))
+        sync.x.xcb_get_window_attributes.assert_not_called()
+        sync.x.xcb_change_window_attributes.assert_not_called()
+        sync.close()
+        sync.panel.after_cancel.assert_called_once_with(sync.pending)
+        sync.x.xcb_disconnect.assert_called_once_with(1)
+
+    def test_inactive_caption_anchors_to_press_and_commits_release(self):
+        sync = self._sync()
+        coords = ctypes.create_string_buffer(32)
+        struct.pack_into("=hh", coords, 12, 38, 59)
+        sync.x.xcb_translate_coordinates_reply.return_value = ctypes.addressof(coords)
+        sync.panel.winfo_width.return_value = 564
+        sync.x.xcb_generate_id.return_value = 99
+        sync._install_caption()
+        args = sync.x.xcb_create_window.call_args.args
+        self.assertEqual(args[2:10], (99, 123, 80, 38, 438, 21, 0, 2))
+
+        def pointer(kind, x, y, window=99, button=1):
+            return struct.pack("=BB10xI4xhhhh", kind, button, window, x, y, 240, 9)
+
+        down = pointer(4, 1038, 250)
+        move = pointer(6, 1068, 265)
+        up = pointer(5, 1098, 280)
+        self._dispatch(sync, pointer(4, 0, 0, window=123), pointer(4, 0, 0, button=3), move, up)
+        sync.panel.tk.call.return_value = ".dialog"
+        self._dispatch(sync, down, move, up)
+        sync.panel.geometry.assert_not_called()
+        sync.panel.tk.call.return_value = ""
+        self._dispatch(sync, down, pointer(5, 1038, 250))
+        sync.panel.geometry.assert_not_called()
+        self._dispatch(sync, down, move, move, up, move)
+        self.assertEqual(sync.panel.geometry.call_args_list, [call("+780+250"), call("+810+265")])
+        self.assertIsNone(sync.drag)
+        sync.x.xcb_change_window_attributes.assert_not_called()
+
+    def test_undecorated_frame_has_no_title_input_window(self):
+        sync = self._sync()
+        coords = ctypes.create_string_buffer(32)
+        sync.x.xcb_translate_coordinates_reply.return_value = ctypes.addressof(coords)
+        sync._install_caption()
+        sync._resize_caption(800)
+        self.assertIsNone(sync.caption)
+        sync.x.xcb_create_window.assert_not_called()
+        sync.x.xcb_configure_window.assert_not_called()
 
     def test_x11_shortcuts_scoped_to_accelerators_and_recheck_foreground(self):
         sync = X11Topmost.__new__(X11Topmost)
