@@ -1,4 +1,5 @@
 """Offline comparison tests use only temporary bags, loopback DDS and a stand-in viewer."""
+import base64
 import gc
 import io
 import json
@@ -12,7 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 import tkinter as tk
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import numpy as np
 from rclpy.serialization import serialize_message
@@ -20,6 +21,8 @@ import yaml
 
 from gui.app import APSCalibrationApp
 from gui.rviz_launcher import RVIZ, RvizLauncher, reserve_domain, ros_environment
+from gui.rviz_panel import RvizPanel
+from gui.rviz_topmost import RailTopmost, is_wslg
 from gui.state import build_rviz_context
 from scripts.rviz import offline_ab_rviz as ab
 
@@ -276,6 +279,43 @@ def wait_for(condition, update=lambda: None, timeout=5):
         time.sleep(.01)
 
 
+class RailTests(unittest.TestCase):
+    def test_non_wsl_and_other_displays_skip_windows(self):
+        with patch.dict(os.environ, WSL_DISTRO_NAME="", DISPLAY=":0"):
+            self.assertFalse(is_wslg())
+        with patch.dict(os.environ, WSL_DISTRO_NAME="Ubuntu", DISPLAY=":99"):
+            self.assertFalse(is_wslg())
+
+    def test_hidden_helper_reuses_pipe_and_stops_on_close(self):
+        output = io.BytesIO()
+        with patch.dict(os.environ, WSL_DISTRO_NAME="Ubuntu"), patch("gui.rviz_topmost.subprocess.Popen") as popen:
+            popen.return_value.__enter__.return_value.stdin = output
+            bridge = RailTopmost("浮窗 [123]")
+            bridge.set(True)
+            bridge.set(False)
+            bridge.close()
+            bridge._thread.join(timeout=2)
+            self.assertFalse(bridge._thread.is_alive())
+            popen.assert_called_once()
+            args = popen.call_args.args[0]
+            self.assertEqual(args[args.index("-WindowStyle") + 1], "Hidden")
+            title, *values = output.getvalue().splitlines()
+            self.assertEqual(base64.b64decode(title).decode(), "浮窗 [123] (Ubuntu)|浮窗 [123]")
+            self.assertEqual(values, [b"1", b"0"])
+            popen.return_value.__exit__.assert_called_once()
+
+    def test_interop_failure_does_not_raise_on_toggle_or_close(self):
+        with (patch.dict(os.environ, WSL_DISTRO_NAME="Ubuntu"),
+              patch("gui.rviz_topmost.subprocess.Popen", side_effect=OSError) as popen):
+            bridge = RailTopmost("panel")
+            bridge.set(True)
+            bridge._thread.join(timeout=2)
+            self.assertFalse(bridge._thread.is_alive())
+            bridge.set(False)
+            bridge.close()
+            popen.assert_called_once()
+
+
 class PanelTests(unittest.TestCase):
     def setUp(self):
         gc.collect()
@@ -287,6 +327,10 @@ class PanelTests(unittest.TestCase):
         self.view = self.app.dynamic
         self.view.report = dict(parameters=dict(bag="a.mcap", holdout_bag="b.db3"),
                                 four_lidars=dict(segments=segments(START), holdout=dict(segments=segments(123))))
+        # Only the dedicated bridge tests should launch or simulate PowerShell.
+        native = patch("gui.rviz_panel.is_wslg", return_value=False)
+        native.start()
+        self.addCleanup(native.stop)
         self.view.rviz_button.invoke()
         self.root.update()
         self.panel = self.view.rviz
@@ -298,6 +342,114 @@ class PanelTests(unittest.TestCase):
             self.app.close()
             self.root.mainloop()
         self.assertEqual(self.errors, [])
+
+    def test_five_transport_buttons_and_key_help(self):
+        panel = self.panel
+        self.assertFalse(hasattr(panel, "diff"))
+        for text in ("Space 播放/暂停", "←/→ 退/进一秒", ", / . 退/进一帧",
+                     "1 原厂", "2 标定", "a/A 2s 自动闪烁"):
+            self.assertIn(text, panel.key_help["text"])
+        self.assertGreaterEqual(panel.key_help.winfo_width(), panel.key_help.winfo_reqwidth())
+        self.assertGreaterEqual(panel.key_help.winfo_height(), panel.key_help.winfo_reqheight())
+        buttons = panel.toggle.master.winfo_children()
+        self.assertEqual([b["text"] for b in buttons], ["后退一秒", "后退一帧", "播放", "前进一帧", "前进一秒"])
+        del self.event["diff_summary"]
+        with patch.object(panel.launcher, "send") as send:
+            panel._event(self.event)
+            self.assertEqual(buttons[2]["text"], "暂停")
+            for btn in buttons:
+                btn.invoke()
+            panel._event(dict(self.event, event="state", paused=True))
+            self.assertEqual(buttons[2]["text"], "播放")
+            buttons[2].invoke()
+            self.assertEqual(send.call_args_list, [
+                call("step", delta=-1), call("step", delta=-.1), call("pause"),
+                call("step", delta=.1), call("step", delta=1), call("play")])
+
+    def _keys(self, widget, *keys):
+        self.root.update()
+
+        def focus():
+            widget.focus_force()
+            self.root.update()
+
+        wait_for(lambda: widget.focus_get() is widget, focus)
+        for key in keys:
+            widget.event_generate("<KeyPress>", keysym=key)
+        self.root.update()
+
+    def test_shortcuts_ready_static_disabled_and_focus(self):
+        panel = self.panel
+        transport = ("space", "Left", "Right", "comma", "period")
+        modes = ("1", "2", "a", "A")
+        with patch.object(panel.launcher, "send") as send:
+            self._keys(panel, *transport, *modes)
+            send.assert_not_called()
+            panel._event(self.event)
+            self._keys(panel.modes[0], "space")
+            self._keys(panel.slider, *transport[1:])
+            self._keys(panel, *modes[:3])
+            panel._event(dict(self.event, event="state", paused=True, blink=True))
+            self._keys(panel.pin_button, "space", "A")
+            self.assertFalse(panel.pinned.get())
+            self.assertEqual(send.call_args_list, [
+                call("pause"), call("step", delta=-1), call("step", delta=1),
+                call("step", delta=-.1), call("step", delta=.1), call("mode", mode="old"),
+                call("mode", mode="new"), call("blink", enabled=True), call("play"),
+                call("blink", enabled=False)])
+            send.reset_mock()
+            panel.toggle.state(["disabled"])
+            panel.modes[1].configure(state="disabled")
+            self._keys(panel, "space", "2")
+            send.assert_not_called()
+            panel.dynamic.set(False)
+            self._keys(panel, *transport, "2")
+            send.assert_called_once_with("mode", mode="new")
+            send.reset_mock()
+            panel.source.set("manual.npz")
+            self._keys(panel, *transport, "1", "a")
+            self.assertEqual(send.call_args_list, [call("mode", mode="old"), call("blink", enabled=False)])
+
+    def test_entry_typing_is_not_intercepted(self):
+        panel = self.panel
+        panel._event(self.event)
+        plain = tk.Entry(panel)
+        plain.pack()
+        with patch.object(panel.launcher, "send") as send:
+            for entry in (panel.inputs[0], plain):
+                entry.delete(0, "end")
+                self._keys(entry, "space", "1", "2", "a", "A", "comma", "Left", "period", "Right")
+                self.assertEqual(entry.get(), " 12aA.,")
+                self.assertEqual(entry.index("insert"), 7)
+            send.assert_not_called()
+
+    def test_topmost_mirror_remap_and_close(self):
+        with patch("gui.rviz_panel.is_wslg", return_value=True), patch("gui.rviz_panel.RailTopmost") as bridge:
+            panel = RvizPanel(self.root)
+            self.root.update()
+            bridge.assert_called_once_with(panel.title())
+            with patch.object(panel, "attributes") as tk_pin:
+                panel.pin_button.invoke()
+                panel.withdraw()
+                self.root.update()
+                panel.deiconify()
+                self.root.update()
+                panel.pin_button.invoke()
+                self.assertEqual(tk_pin.call_args_list, [call("-topmost", v) for v in (True, True, False)])
+                self.assertEqual(bridge.return_value.set.call_args_list, [call(True), call(True), call(False)])
+            panel.close()
+            bridge.return_value.close.assert_called_once_with()
+
+    def test_native_topmost_without_rail(self):
+        with patch("gui.rviz_panel.RailTopmost") as bridge:
+            panel = RvizPanel(self.root)
+            self.root.update()
+            with patch.object(panel, "attributes") as tk_pin:
+                panel.pin_button.invoke()
+                panel.pin_button.invoke()
+                self.assertEqual(tk_pin.call_args_list, [call("-topmost", True), call("-topmost", False)])
+            panel.destroy()
+            bridge.assert_not_called()
 
     def test_single_instance_resync_and_manual_snapshot(self):
         panel = self.panel

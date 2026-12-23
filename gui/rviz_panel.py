@@ -1,18 +1,24 @@
 """Non-modal controls for one isolated offline RViz comparison."""
 from functools import partial
-from pathlib import Path
 from queue import Empty
 import tkinter as tk
 from tkinter import filedialog, ttk
 
 from .rviz_launcher import RvizLauncher
+from .rviz_topmost import RailTopmost, is_wslg
 from .state import build_rviz_context
 
 
 class RvizPanel(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
-        self.title("RViz 点云对比 · 离线")
+        title = "RViz 点云对比 · 离线"
+        self._rail = None
+        self._wslg = self.tk.call("tk", "windowingsystem") == "x11" and is_wslg()
+        if self._wslg:
+            # Distinguish simultaneous panels across GUI processes.
+            title += f" [{self.winfo_id():x}]"
+        self.title(title)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.launcher = RvizLauncher()
         self.context = {}
@@ -43,8 +49,9 @@ class RvizPanel(tk.Toplevel):
         self.play_mode = ttk.Checkbutton(top, text="动态播放", variable=self.dynamic)
         for widget in (self.train, self.test, self.play_mode):
             widget.pack(side="left", padx=3)
-        ttk.Checkbutton(top, text="总在最前", variable=self.pinned,
-                        command=lambda: self.attributes("-topmost", self.pinned.get())).pack(side="right")
+        self.pin_button = ttk.Checkbutton(top, text="总在最前", variable=self.pinned, command=self._pin)
+        self.pin_button.pack(side="right")
+        self.bind("<Map>", self._mapped)
         for label, var in (("点云来源", self.source), ("NEW 整车", self.new), ("OLD 可选", self.old)):
             line = row()
             ttk.Label(line, text=label, width=10).pack(side="left")
@@ -72,15 +79,19 @@ class RvizPanel(tk.Toplevel):
         self.slider.bind("<ButtonRelease-1>", self._release)
         self.transport.append(self.slider)
         line = row()
-        for delta in (-5, -1, -0.1, 0, 0.1, 1, 5):
+        self.shortcuts = {}
+        for key, label, delta in (("Left", "后退一秒", -1), ("comma", "后退一帧", -0.1),
+                                  ("space", "播放", 0), ("period", "前进一帧", 0.1),
+                                  ("Right", "前进一秒", 1)):
             if delta:
-                btn = ttk.Button(line, text=f"{delta:+g}s", width=6,
-                                 command=partial(self.launcher.send, "step", delta=delta))
+                cmd = lambda d=delta: self.launcher.send("step", delta=d)
             else:
-                btn = self.toggle = ttk.Button(line, text="播放", width=6,
-                                               command=lambda: self.launcher.send("play" if self.paused else "pause"))
+                cmd = lambda: self.launcher.send("play" if self.paused else "pause")
+            btn = ttk.Button(line, text=label, width=9, command=cmd)
             btn.pack(side="left", fill="x", expand=True)
             self.transport.append(btn)
+            self.shortcuts[key] = btn
+        self.toggle = self.shortcuts["space"]
         line = row()
         self.rate = ttk.Combobox(line, state="readonly", width=6, textvariable=self.speed,
                                  values=("0.25×", "0.5×", "1×", "2×"))
@@ -90,22 +101,62 @@ class RvizPanel(tk.Toplevel):
         self.marks.pack(side="left", fill="x", expand=True)
         self.buttons = []
         line = row()
-        for label, color, cmd in (
-                ("原厂 OLD", "#ffb562", partial(self.launcher.send, "mode", mode="old")),
-                ("标定 NEW", "#64dedc", partial(self.launcher.send, "mode", mode="new")),
-                ("2s 自动闪烁", "#e0e6ef", lambda: self.launcher.send("blink", enabled=not self.blink))):
+        for key, label, color, cmd in (
+                ("1", "原厂 OLD", "#ffb562", lambda: self.launcher.send("mode", mode="old")),
+                ("2", "标定 NEW", "#64dedc", lambda: self.launcher.send("mode", mode="new")),
+                ("a", "2s 自动闪烁", "#e0e6ef", lambda: self.launcher.send("blink", enabled=not self.blink))):
             btn = tk.Button(line, text=label, command=cmd, background=color, foreground="#172737",
                             font="TkHeadingFont", pady=8, width=13)
             btn.pack(side="left", fill="x", expand=True, padx=2)
             self.modes.append(btn)
+            self.shortcuts[key] = btn
         self.status = ttk.Label(row(), text="OLD 留空时使用录包或快照中的原厂外参", wraplength=500)
         self.status.pack(anchor="w")
-        self.diff = ttk.Label(row(), font=("DejaVu Sans Mono", 9), justify="left")
-        self.diff.pack(anchor="w")
+        self.key_help = ttk.Label(
+            row(), font="TkSmallCaptionFont",
+            text="快捷键  Space 播放/暂停 · ←/→ 退/进一秒 · , / . 退/进一帧 · 1 原厂 · 2 标定 · a/A 2s 自动闪烁")
+        self.key_help.pack()
+        self.bind("<KeyPress>", self._shortcut)
         self._syncing = False
         for var in (self.source, self.new, self.old, self.dynamic):
             var.trace_add("write", partial(self._changed, var))
         self.refresh()
+
+    def _pin(self):
+        enabled = self.pinned.get()
+        # Tk on X11 sends the _NET_WM_STATE_ABOVE ClientMessage itself.
+        self.attributes("-topmost", enabled)
+        if self._rail:
+            self._rail.set(enabled)
+
+    def _mapped(self, event):
+        widget = event.widget
+        if widget is self:
+            # Warm up PowerShell off the Tk thread before the first click.
+            if self._wslg and self._rail is None:
+                self._rail = RailTopmost(self.title())
+            if self.pinned.get():
+                self._pin()
+        elif isinstance(widget, (tk.Button, ttk.Button, ttk.Checkbutton, ttk.Scale)):
+            # Handle Space and arrows before the focused control's class binding.
+            # This also covers newly created bookmark buttons.
+            tags = widget.bindtags()
+            if tags[1] == widget.winfo_class():
+                widget.bindtags((tags[0], tags[2], tags[1], *tags[3:]))
+
+    def _shortcut(self, event):
+        if isinstance(event.widget, (tk.Entry, ttk.Entry)) or event.state & 0x0c:  # Ctrl/Alt
+            return
+        button = self.shortcuts.get("a" if event.keysym == "A" else event.keysym)
+        if button is not None:
+            if self.ready and not self.closing:
+                button.invoke()  # Tk ignores disabled buttons, including static transport.
+            return "break"
+
+    def destroy(self):
+        if self._rail:
+            self._rail.close()
+        super().destroy()
 
     def _browse(self, var, directory=False):
         if directory:
@@ -218,7 +269,7 @@ class RvizPanel(tk.Toplevel):
         self.stopping = False
         self.error = None
         self.seek_seq = 0
-        self.diff.configure(text="")
+        self.focus_set()
         self.refresh()
         self.after(30, self._poll)
 
@@ -234,7 +285,6 @@ class RvizPanel(tk.Toplevel):
             if kind == "ready":
                 self.ready = True
                 self.slider.configure(to=event["duration"])
-                self.diff.configure(text=event["diff_summary"])
                 self.refresh()
             self.paused, self.blink = event["paused"], event["blink"]
             self.toggle.configure(text="播放" if self.paused else "暂停")
