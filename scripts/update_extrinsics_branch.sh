@@ -141,7 +141,7 @@ if checklist_path.is_file():
     readme = f"""<h1 align="center">APS 全车标定外参汇总（独立数据分支 <code>extrinsics</code>）</h1>
 
 <p align="center">
-  <a href="https://github.com/Libpet-Siyuan-Owen/aps_calibration_suite/tree/main">← 返回主代码分支 <code>main</code></a>
+  <a href="https://github.com/libpet-co/aps_calibration_suite/tree/main">← 返回主代码分支 <code>main</code></a>
   &nbsp; · &nbsp;
   <a href="extrinsics/">浏览 <code>extrinsics/</code> 目录</a>
   &nbsp; · &nbsp;
@@ -164,7 +164,7 @@ if checklist_path.is_file():
 ### 仅下载 / 检出外参分支
 
 ```bash
-git clone --branch extrinsics --single-branch https://github.com/Libpet-Siyuan-Owen/aps_calibration_suite.git aps_extrinsics
+git clone --branch extrinsics --single-branch https://github.com/libpet-co/aps_calibration_suite.git aps_extrinsics
 ```
 
 ### 单独更新外参（不影响 `main` 分支）
