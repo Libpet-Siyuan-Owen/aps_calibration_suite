@@ -180,29 +180,59 @@ def _planes(points, *, config=FILTER, seed=0):
     return planes
 
 
+def _roi_voxels(points):
+    """Match V05's first point per voxel and input order, keeping aligned hit counts."""
+    points = np.asarray(points, dtype=np.float32)
+    keys = np.floor(points / VOXEL_M).astype(np.int64)
+    _, first, counts = np.unique(keys, axis=0, return_index=True, return_counts=True)
+    order = np.argsort(first)
+    return points[first[order]], counts[order]
+
+
+def _roi_clusters(sampled, counts, cancel_check, quantiles=(.75, .85, .92)):
+    """Only split oversized components, consuming one density level per pass."""
+    if len(sampled) < 2 * MIN_POINTS:
+        return
+    check_cancel(cancel_check)
+    edges = cKDTree(sampled).query_pairs(CONNECT_M, output_type="ndarray")
+    graph = coo_matrix((np.ones(len(edges), dtype=bool), edges.T), shape=(len(sampled), len(sampled)))
+    _, labels = connected_components(graph, directed=False)
+    order = np.argsort(labels, kind="stable")
+    for indices in np.split(order, np.flatnonzero(np.diff(labels[order])) + 1):
+        check_cancel(cancel_check)
+        if len(indices) < 2 * MIN_POINTS:
+            continue
+        cluster = sampled[indices]
+        extent = np.ptp(cluster, axis=0)
+        if extent.min() < .14:
+            continue
+        if extent.max() <= 2.2:
+            yield cluster
+            continue
+
+        # A moving object's sparse trail can connect a stationary target to clutter.
+        hits = counts[indices]
+        if not quantiles or hits.max() < 4:
+            continue
+        minimum = hits.min()
+        for level, q in enumerate(quantiles):
+            threshold = max(4, np.quantile(hits, q))
+            if threshold <= minimum:
+                continue
+            keep = hits >= threshold
+            yield from _roi_clusters(cluster[keep], hits[keep], cancel_check, quantiles[level + 1:])
+            break
+
+
 def _cluster_roi(clouds, ground, band, cancel_check):
     normal, offset = ground
     sliced = {}
     for sensor, cloud in clouds.items():
         height = cloud @ normal + offset
         sliced[sensor] = cloud[(height >= band[0]) & (height <= band[1])]
-    sampled = v05.voxel_downsample(np.concatenate(list(sliced.values())), VOXEL_M)
-    if len(sampled) < 2 * MIN_POINTS:
-        return None, None
-
-    edges = cKDTree(sampled).query_pairs(CONNECT_M, output_type="ndarray")
-    graph = coo_matrix((np.ones(len(edges), dtype=bool), edges.T), shape=(len(sampled), len(sampled)))
-    _, labels = connected_components(graph, directed=False)
-    order = np.argsort(labels, kind="stable")
-    groups = np.split(sampled[order], np.flatnonzero(np.diff(labels[order])) + 1)
+    sampled, counts = _roi_voxels(np.concatenate(list(sliced.values())))
     best_score, best_bounds = None, None
-    for cluster in groups:
-        check_cancel(cancel_check)
-        if len(cluster) < 2 * MIN_POINTS:
-            continue
-        extent = np.ptp(cluster, axis=0)
-        if extent.min() < .14 or extent.max() > 2.2:
-            continue
+    for cluster in _roi_clusters(sampled, counts, cancel_check):
         search_bounds = np.column_stack((cluster.min(axis=0) - VOXEL_M, cluster.max(axis=0) + VOXEL_M))
         tree = cKDTree(cluster)
         nearby = {}

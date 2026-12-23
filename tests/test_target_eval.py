@@ -171,6 +171,41 @@ class TargetROITests(unittest.TestCase):
         np.testing.assert_allclose(upper, target.max(axis=0) + .10, atol=1e-6)
         np.testing.assert_allclose(upper - lower, np.ptp(target, axis=0) + .20, atol=1e-6)
 
+    def test_roi_voxel_counts_follow_v05_first_points_in_input_order(self):
+        points = np.array([[.12, 0, 0], [-.02, 0, 0], [.11, 0, 0], [.02, 0, 0],
+                           [-.04, 0, 0], [-.01, 0, 0]])
+        sampled, counts = target_eval._roi_voxels(points)
+        np.testing.assert_array_equal(sampled, target_eval.v05.voxel_downsample(points, .05))
+        np.testing.assert_array_equal(counts, [2, 3, 1])
+
+    def test_roi_recovers_static_target_from_trail_despite_distant_decoy(self):
+        ground = ([0, 0, 1], -GROUND_Z)
+        target = trihedron(CORNER, step=.05, start=.025)
+        decoy_corner = CORNER + [-1., -5., 0.]
+        decoy = trihedron(decoy_corner)
+        trail = CORNER + np.array(np.meshgrid(np.arange(.475, 3., .055),
+                                              np.arange(.025, .36, .055),
+                                              np.arange(.025, .31, .055))).reshape(3, -1).T
+        # The first density cut leaves a six-hit bridge spanning the entire trail.
+        bridge = trail[(trail[:, 1] < CORNER[1] + .05) & (trail[:, 2] < CORNER[2] + .05)]
+        trail = np.vstack((trail, np.tile(bridge, (5, 1))))
+        static = np.tile(target, (30, 1))
+        isolated = target_eval.locate_target_roi({"left": target, "top": target}, ground)
+        self.assert_target(isolated, CORNER)
+        self.assertFalse(isolated["used_fallback_height_band"])
+        self.assertEqual(target_eval.locate_target_roi({"left": static, "top": static}, ground), isolated)
+        self.assert_target(target_eval.locate_target_roi({"front": decoy}, ground), decoy_corner)
+        clouds = {"front": decoy, "left": np.vstack((static, trail)), "top": static}
+        self.assertEqual(target_eval.locate_target_roi(clouds, ground), isolated)
+
+    def test_oversized_sparse_and_uniform_dense_walls_have_no_target(self):
+        x, z = np.meshgrid(np.arange(1.5, 5., .08), np.arange(.8, 1.6, .08))
+        wall = np.column_stack((x.ravel(), 1.5 + .1 * x.ravel(), z.ravel()))
+        for repeats in (1, 45):
+            with self.subTest(repeats=repeats):
+                clouds = {"left": np.tile(wall, (repeats, 1))}
+                self.assertIsNone(target_eval.locate_target_roi(clouds, ([0, 0, 1], -GROUND_Z)))
+
     def test_roi_prefers_shared_trihedron_to_dense_single_sensor_candidate(self):
         clouds = scene_clouds()
         decoy = trihedron(CORNER + [-.5, -1.6, 0.], step=.015)
