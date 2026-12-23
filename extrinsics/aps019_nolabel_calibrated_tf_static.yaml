@@ -1,0 +1,88 @@
+# aps019_nolabel calibrated static TF extrinsics (Autoware /tf_static tree format).
+# Units: x, y, z in meters; roll, pitch, yaw in radians (intrinsic ZYX / extrinsic XYZ).
+# Primary calibration bag: /mnt/wsl/bag_data/aps019_nolabel/base2sensorkit_20261222_183257
+# Cross-validated against: /mnt/wsl/bag_data/aps019_nolabel/base2sensorkit_20261222_183431
+#
+# Calibrated edges:
+#   - base_link -> sensor_kit_base_link: lio_keyframes (s_omega=1.0403599579049103, b_v=-0.004713539168905298, s_v=1.0019726667942777, lag=0.02 s)
+#   - sensor_kit_base_link -> rslidar_airy_{left,right}, rslidar: 18-DoF all-6-pairs closed-loop joint calibration (rslidar_airy_front fixed as anchor)
+#   - rslidar_airy_front -> rslidar_airy_front_imu: IMU roll/pitch calibrated (x, y, z, yaw fixed to factory TF prior)
+# Preserved factory /tf_static edges (not calibrated in this pipeline):
+#   - sensor_kit_base_link -> rslidar_airy_front (anchor), front_camera_link, imu_link
+#   - front_camera_link -> front_camera_optical_frame
+#   - map -> viewer
+base_link:
+  sensor_kit_base_link:
+    x: -0.17094416988523115
+    y: -0.010972334984507491
+    z: 1.7358163331780854
+    roll: 0.002985793169048389
+    pitch: 0.006094645076769822
+    yaw: -0.008422908218229367
+sensor_kit_base_link:
+  rslidar_airy_front:
+    x: 0.737264464
+    y: 0.011274313
+    z: -0.979346585
+    roll: -0.3439793760000046
+    pitch: -1.5606851339999908
+    yaw: -2.7907614539999974
+  rslidar_airy_left:
+    x: -0.0998720374427314
+    y: 0.25307044356288194
+    z: -1.4238458499355933
+    roll: 1.5588407935721984
+    pitch: -1.560820345985334
+    yaw: -3.113170125735157
+  rslidar_airy_right:
+    x: -0.09170622046897756
+    y: -0.24338190896535725
+    z: -1.4206339955010951
+    roll: -1.0307912252350122
+    pitch: -1.5492265976122568
+    yaw: 2.604600015339842
+  rslidar:
+    x: -0.019617900416714767
+    y: 0.013403908040544912
+    z: 0.035411515372613264
+    roll: -0.004960764653717287
+    pitch: -0.000816511628576766
+    yaw: 0.021243066690028654
+  front_camera_link:
+    x: 0.719289
+    y: -0.097737
+    z: -1.402409
+    roll: 0.02603000000000001
+    pitch: 0.25876100000000024
+    yaw: 0.13860600000000003
+  imu_link:
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
+rslidar_airy_front:
+  rslidar_airy_front_imu:
+    x: 0.004249999999999865
+    y: 0.00418
+    z: -0.0044600000000001305
+    roll: -3.13797771203691
+    pitch: -0.00381044772096506
+    yaw: -1.5643042950079884
+front_camera_link:
+  front_camera_optical_frame:
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    roll: -1.57079632679
+    pitch: 0.0
+    yaw: -1.57079632679
+map:
+  viewer:
+    x: -25.762894632148395
+    y: -4.5087638242893915
+    z: -3.5488082346058456
+    roll: 0.0
+    pitch: 0.0
+    yaw: 0.0
