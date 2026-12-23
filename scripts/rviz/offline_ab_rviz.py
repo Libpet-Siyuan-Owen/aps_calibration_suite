@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import array
 from collections import OrderedDict, deque
+from contextlib import ExitStack, redirect_stdout
+import json
 import math
 from pathlib import Path
 import select
@@ -46,7 +48,6 @@ from tf2_msgs.msg import TFMessage
 from visualization_msgs.msg import Marker, MarkerArray
 
 from calib.calibrate_flat_ground import FRAMES, TOPICS
-from calib.check_lidar_extrinsics import bag_messages
 from v05.lidar_cube_core import read_xyz, stamp_ns
 from scripts.rviz.vehicle_bbox_publisher import (
     VOXEL_SIZE_M, build_right_markers, right_raw_points, voxel_downsample_xyz,
@@ -110,7 +111,7 @@ def _iter_mcap_file(mcap_path: Path, topics: tuple[str, ...]):
 
 
 def _iter_db3_file(db3_path: Path, topics: tuple[str, ...]):
-    conn = sqlite3.connect(f"file:{db3_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(db3_path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     try:
         placeholders = ",".join("?" for _ in topics)
         sql = (
@@ -203,7 +204,11 @@ class BagTimeline:
         self._db3_entries: list[tuple[Path, int, int, sqlite3.Connection]] = []
         self._cache: OrderedDict[int, dict[str, np.ndarray]] = OrderedDict()
         self._max_cache = 40
-        self._open_files()
+        try:
+            self._open_files()
+        except Exception:
+            self.close()
+            raise
 
     def _open_files(self) -> None:
         if self.bag_path.is_file():
@@ -238,7 +243,8 @@ class BagTimeline:
                     starts.append(s_ns)
                     ends.append(e_ns)
             elif suf == ".db3":
-                conn = sqlite3.connect(f"file:{f}?mode=ro", uri=True, check_same_thread=False)
+                conn = sqlite3.connect(f.resolve().as_uri() + "?mode=ro&immutable=1", uri=True,
+                                       check_same_thread=False)
                 row = conn.execute("SELECT MIN(timestamp), MAX(timestamp) FROM messages").fetchone()
                 s_ns, e_ns = (int(row[0]), int(row[1])) if row and row[0] is not None else (0, 0)
                 self._db3_entries.append((f, s_ns, e_ns, conn))
@@ -268,14 +274,15 @@ class BagTimeline:
 
     def read_frame_at(self, rel_s: float) -> dict[str, np.ndarray]:
         rel_clamped = max(0.0, min(self.duration_s, float(rel_s)))
-        key = int(round(rel_clamped * 10.0))
+        # Two bookmarks in one tenth of a second can straddle a frame boundary.
+        key = self.start_ns + round(rel_clamped * 1e9)
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
             return cached
 
-        target_ns = self.start_ns + int(rel_clamped * 1e9)
-        win_start = max(self.start_ns, target_ns - 60_000_000)
+        target_ns = key
+        win_start = max(self.start_ns, target_ns - 140_000_000)
         win_end = min(self.end_ns + 1, target_ns + 140_000_000)
 
         best: dict[str, tuple[int, np.ndarray]] = {}
@@ -434,6 +441,8 @@ class OfflineABNode(Node):
         timeline: BagTimeline | None = None,
         start_time_s: float = 0.0,
         play_rate: float = 1.0,
+        controlled: bool = False,
+        autoplay: bool = True,
     ) -> None:
         super().__init__("aps_offline_ab_rviz")
         self.clouds = clouds
@@ -448,7 +457,8 @@ class OfflineABNode(Node):
 
         # Dynamic playback state (enabled when timeline is provided)
         self.timeline = timeline
-        self.playing = timeline is not None
+        self.controlled = controlled
+        self.playing = timeline is not None and autoplay
         self.cur_time_s = float(start_time_s)
         self.play_rates = (0.25, 0.5, 1.0, 2.0)
         self.play_rate = float(play_rate)
@@ -493,7 +503,7 @@ class OfflineABNode(Node):
         )
 
         self.publish_all()
-        timer_period = 0.05 if self.timeline is not None else 1.0
+        timer_period = 0.05 if self.timeline is not None or controlled else 1.0
         self.timer = self.create_timer(timer_period, self._on_timer)
 
     def _rebuild_cloud_messages(self) -> None:
@@ -517,6 +527,8 @@ class OfflineABNode(Node):
         }
 
     def _print_status(self) -> None:
+        if self.controlled:
+            return
         if self.timeline is not None:
             st = f"PLAY {self.play_rate:g}x" if self.playing else "PAUSED"
             mtag = "OLD" if self.mode == "old" else "NEW"
@@ -640,6 +652,14 @@ class OfflineABNode(Node):
             if self.playing:
                 step_wall = 0.1 / max(self.play_rate, 0.1)
                 if (now - self._last_step_wall) >= step_wall:
+                    if self.controlled:
+                        # Account for decode and rebuild time when playback costs more than a frame.
+                        steps = int((now - self._last_step_wall) / step_wall)
+                        tick = self._last_step_wall + steps * step_wall
+                        nxt = min(self.timeline.duration_s, self.cur_time_s + steps * 0.1)
+                        self.seek_to(nxt, pause=nxt >= self.timeline.duration_s)
+                        self._last_step_wall = tick
+                        return
                     nxt = self.cur_time_s + 0.1
                     if nxt > self.timeline.duration_s:
                         self.playing = False
@@ -649,7 +669,8 @@ class OfflineABNode(Node):
             elif (now - self._last_pub_wall) >= 1.0:
                 self.publish_all()
             return
-        self.publish_all()
+        if not self.controlled or now - self._last_pub_wall >= 1.0:
+            self.publish_all()
 
     def publish_all(self) -> None:
         if not rclpy.ok():
@@ -897,6 +918,128 @@ def load_static_snapshot(
     return clouds, frame_ids, old_edges, source_desc
 
 
+def validate_command(cmd, last_seq):
+    """Wire format: {cmd, seq, t|abs_ns|delta|speed|mode|enabled}."""
+    if not isinstance(cmd, dict) or type(cmd.get("seq")) is not int or cmd["seq"] <= last_seq:
+        raise ValueError("seq 必须是递增整数")
+    op = cmd.get("cmd")
+
+    def number(key):
+        value = cmd.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError(f"{key} 必须是有限数值")
+        return value
+
+    if op == "seek":
+        if "abs_ns" in cmd:
+            if type(cmd["abs_ns"]) is not int or "t" in cmd or not 0 <= cmd["abs_ns"] < 2**64:
+                raise ValueError("请单独指定整数 abs_ns")
+        else:
+            number("t")
+    elif op == "step":
+        number("delta")
+    elif op == "speed":
+        if not 0.25 <= number("speed") <= 2:
+            raise ValueError("倍速范围为 0.25–2")
+    elif op == "mode":
+        if cmd.get("mode") not in ("old", "new"):
+            raise ValueError("mode 必须是 old 或 new")
+    elif op == "blink":
+        if type(cmd.get("enabled")) is not bool:
+            raise ValueError("enabled 必须为布尔值")
+    elif op not in ("play", "pause", "quit"):
+        raise ValueError("未知播放命令")
+
+
+class Control:
+    """Single producer, ROS-thread consumer. Only the consumer writes stdout."""
+
+    def __init__(self, output):
+        self.output = output
+        self.pending = deque()
+        self.lock = threading.Lock()
+        self.seq = 0
+        self.last_emit = 0.0
+        self.timeline = None
+        self.node = None
+        self.diff = ""
+
+    def read(self, stream):
+        last = 0
+        for line in stream:
+            cmd = None
+            try:
+                cmd = json.loads(line)
+                validate_command(cmd, last)
+                last = cmd["seq"]
+            except (ValueError, OverflowError, RecursionError) as exc:
+                seq = cmd.get("seq") if isinstance(cmd, dict) else None
+                cmd = dict(cmd="error", seq=seq if type(seq) is int else last, message=str(exc))
+            with self.lock:
+                if cmd["cmd"] == "seek" and self.pending and self.pending[-1]["cmd"] == "seek":
+                    self.pending.pop()
+                self.pending.append(cmd)
+            if cmd["cmd"] == "quit":
+                return
+        with self.lock:
+            self.pending.append(dict(cmd="quit", seq=last))
+
+    def emit(self, event, **extra):
+        tl, node = self.timeline, self.node
+        t = node.cur_time_s if node else 0.0
+        start = tl.start_ns if tl else 0
+        data = dict(event=event, seq=self.seq, t=t, start_ns=start, abs_ns=start + round(t * 1e9),
+                    duration=tl.duration_s if tl else 0.0, paused=not (node and node.playing),
+                    mode=node.mode if node else "new", blink=bool(node and node.auto_blink),
+                    speed=node.play_rate if node else 1.0, diff_summary=self.diff)
+        if node:
+            data["points"] = {s: len(x) for s, x in node.clouds.items()}
+        data.update(extra)
+        print("APS_AB_JSON " + json.dumps(data, ensure_ascii=False, allow_nan=False),
+              file=self.output, flush=True)
+        self.last_emit = time.monotonic()
+
+    def process(self):
+        node = self.node
+        with self.lock:
+            cmd = self.pending.popleft() if self.pending else None
+        if cmd is None:
+            if time.monotonic() - self.last_emit >= 0.1:
+                self.emit("state")
+            return True
+        op = cmd["cmd"]
+        if op == "error":
+            self.emit("error", seq=cmd["seq"], message=cmd["message"])
+            return True
+        self.seq = cmd["seq"]
+        if op == "quit":
+            node.playing = False
+            self.emit("state", quitting=True)
+            return False
+        if op == "mode":
+            node.auto_blink = False
+            node.set_mode(cmd["mode"])
+        elif op == "blink":
+            node.auto_blink = cmd["enabled"]
+            node._last_blink = time.monotonic()
+        elif not self.timeline:
+            self.emit("error", message="快照没有时间轴")
+            return True
+        elif op == "seek":
+            t = ((cmd["abs_ns"] - self.timeline.start_ns) / 1e9
+                 if "abs_ns" in cmd else cmd["t"])
+            node.seek_to(t, pause=True)
+        elif op == "step":
+            node.step_by(cmd["delta"], pause=True)
+        elif op == "speed":
+            node.play_rate = cmd["speed"]
+            node._last_step_wall = time.monotonic()
+        elif node.playing != (op == "play"):
+            node.toggle_play()
+        self.emit("state")
+        return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Offline A/B RViz2 comparator for OLD vs NEW /tf_static extrinsics.")
     src_group = parser.add_mutually_exclusive_group(required=True)
@@ -904,37 +1047,64 @@ def main() -> int:
     src_group.add_argument("--snapshot", type=Path, help="Pre-extracted static snapshot .npz file.")
     parser.add_argument("--new-yaml", type=Path, default=None, help="Calibrated *_calibrated_tf_static.yaml path.")
     parser.add_argument("--old-yaml", type=Path, default=None, help="Optional OLD /tf_static YAML (default: extracted from bag/snapshot).")
-    parser.add_argument("--time", type=float, default=1.0, help="Seconds from bag start (static mode: 1.0s; --play mode start offset).")
+    parser.add_argument("--time", type=float, default=None, help="Seconds from bag start (static mode: 1.0s; --play mode start offset).")
     parser.add_argument("--frames", type=int, default=1, help="Number of frames per LiDAR to accumulate in static mode (default: 1).")
     parser.add_argument("--play", action="store_true", help="Dynamic playback mode: play entire bag with pause/seek/step/speed + live OLD/NEW toggle.")
     parser.add_argument("--rate", type=float, default=1.0, help="Initial playback speed multiplier in --play mode (default: 1.0).")
     parser.add_argument("--save-snapshot", type=Path, default=None, help="Save extracted static clouds + old /tf_static to .npz and optionally exit if --new-yaml omitted.")
     parser.add_argument("--initial", choices=("old", "new"), default="new", help="Initial extrinsics mode (default: new).")
+    parser.add_argument("--control-stdin", action="store_true", help="Line-delimited JSON control instead of keyboard.")
     args = parser.parse_args()
+    if args.time is None:
+        args.time = 0.0 if args.play else 1.0
+    elif not args.control_stdin and args.play and args.time == 1.0:
+        args.time = 0.0  # Original keyboard CLI treats 1.0 as the default.
+    control = Control(sys.stdout) if args.control_stdin else None
+    with ExitStack() as stack:
+        if control:
+            stack.enter_context(redirect_stdout(sys.stderr))
+        try:
+            return run(args, control, stack)
+        except (Exception, SystemExit) as exc:
+            if not control:
+                raise
+            control.emit("error", message=str(exc))
+            return 1
 
-    timeline: BagTimeline | None = None
-    if args.play:
-        if args.bag is None:
-            raise SystemExit("错误: --play 动态播放模式需要传入 --bag (.mcap/.db3 录包或目录)")
-        print(f"[offline_ab] 正在索引录包时间轴: {args.bag} ...", flush=True)
-        timeline = BagTimeline(args.bag)
-        start_t = max(0.0, min(timeline.duration_s, args.time if args.time != 1.0 else 0.0))
-        clouds = timeline.read_frame_at(start_t)
-        frame_ids = dict(timeline.frame_ids)
-        bag_old_edges = load_tf_tree_from_bag(args.bag)
-        old_default_label = f"{args.bag.name} (/tf_static)"
-        print(f"[offline_ab] 时间轴就绪: 总时长 {timeline.duration_s:.1f}s (起点 t={start_t:.1f}s)", flush=True)
-    elif args.snapshot is not None:
+
+def run(args, control, stack):
+    timeline = None
+    if args.play and not args.bag:
+        raise SystemExit("错误: --play 动态播放模式需要传入 --bag (.mcap/.db3 录包或目录)")
+    if args.snapshot:
+        if control:
+            control.emit("loading")
         print(f"[offline_ab] 正在加载静止点云快照: {args.snapshot} ...", flush=True)
         clouds, frame_ids, bag_old_edges, old_default_label = load_static_snapshot(args.snapshot)
         start_t = 0.0
     else:
-        print(f"[offline_ab] 正在读取录包静止片段: {args.bag} (t={args.time}s, frames={args.frames}) ...", flush=True)
-        clouds, frame_ids, _ = load_clouds_from_bag(args.bag, offset_s=args.time, num_frames=args.frames)
-        bag_old_edges = load_tf_tree_from_bag(args.bag)
+        if control:
+            control.emit("indexing")
+        if args.play or control:
+            print(f"[offline_ab] 正在索引录包时间轴: {args.bag} ...", flush=True)
+            timeline = BagTimeline(args.bag)
+            stack.callback(timeline.close)
+            if control:
+                control.timeline = timeline
+                control.emit("loading")
+            start_t = max(0.0, min(timeline.duration_s, args.time))
+            clouds = timeline.read_frame_at(start_t)
+            frame_ids = timeline.frame_ids
+            print(f"[offline_ab] 时间轴就绪: 总时长 {timeline.duration_s:.1f}s (起点 t={start_t:.1f}s)", flush=True)
+        else:
+            print(f"[offline_ab] 正在读取录包静止片段: {args.bag} (t={args.time}s, frames={args.frames}) ...", flush=True)
+            clouds, frame_ids, start_t = load_clouds_from_bag(args.bag, offset_s=args.time, num_frames=args.frames)
+        bag_old_edges = {} if args.old_yaml else load_tf_tree_from_bag(args.bag)
         old_default_label = f"{args.bag.name} (/tf_static)"
-        start_t = args.time
 
+    if args.old_yaml:
+        bag_old_edges = load_tf_tree_from_yaml(args.old_yaml)
+        old_default_label = args.old_yaml.name
     counts = ", ".join(f"{s}:{clouds[s].shape[0]}" for s in SENSORS)
     print(f"[offline_ab] 点云就绪 ({counts})", flush=True)
 
@@ -949,27 +1119,23 @@ def main() -> int:
         size_mb = saved.stat().st_size / (1024 * 1024)
         print(f"[offline_ab] 已保存静止点云文件: {saved} ({size_mb:.2f} MB)", flush=True)
         if args.new_yaml is None:
-            if timeline is not None:
-                timeline.close()
             return 0
 
     if args.new_yaml is None:
-        if timeline is not None:
-            timeline.close()
         raise SystemExit("错误: 运行 RViz 对比时必须提供 --new-yaml")
 
-    if args.old_yaml is not None:
-        old_edges = load_tf_tree_from_yaml(args.old_yaml)
-        old_label = args.old_yaml.name
-    else:
-        old_edges = bag_old_edges
-        old_label = old_default_label
-
+    old_edges, old_label = bag_old_edges, old_default_label
     new_edges = load_tf_tree_from_yaml(args.new_yaml)
     new_label = args.new_yaml.name
-
-    print(format_diff_table(old_edges, new_edges, frame_ids), flush=True)
-    if timeline is not None:
+    diff = format_diff_table(old_edges, new_edges, frame_ids)
+    print(diff, flush=True)
+    if control:
+        control.diff = diff
+        for name, edges in (("OLD", old_edges), ("NEW", new_edges)):
+            missing = set(frame_ids.values()) - resolve_from_base(edges).keys()
+            if missing:
+                raise ValueError(f"{name} 缺少 base_link 到 {sorted(missing)} 的完整外参")
+    elif timeline is not None:
         print(
             "\n动态播放按键: [Space] 播放/暂停 | [←/→] 后退/前进 1s | [[/]] 后退/前进 5s | [,/ .] 逐帧 0.1s\n"
             "              [-/=] 减速/加速 | [1] 旧外参(橙框) | [2] 新外参(青框) | [r] 重头播 | [q] 退出\n",
@@ -979,6 +1145,7 @@ def main() -> int:
         print("\n按键控制: [1] 旧/原厂外参(橙框) | [2] 新/标定外参(青框) | [Space] 秒切 | [a] 2秒自动闪烁对比 | [q] 退出\n", flush=True)
 
     rclpy.init()
+    stack.callback(rclpy.try_shutdown)
     node = OfflineABNode(
         clouds,
         frame_ids,
@@ -990,14 +1157,23 @@ def main() -> int:
         timeline=timeline,
         start_time_s=start_t,
         play_rate=args.rate,
+        controlled=bool(control),
+        autoplay=args.play,
     )
+    stack.callback(node.destroy_node)
     stop_event = threading.Event()
-    kb_thread = threading.Thread(target=keyboard_loop, args=(node, stop_event), daemon=True)
-    kb_thread.start()
-
+    if control:
+        control.node = node
+        control.emit("ready")
+        reader = threading.Thread(target=control.read, args=(sys.stdin.buffer,), daemon=True)
+    else:
+        reader = threading.Thread(target=keyboard_loop, args=(node, stop_event), daemon=True)
+    reader.start()
     try:
         while rclpy.ok() and not stop_event.is_set():
-            rclpy.spin_once(node, timeout_sec=0.05)
+            if control and not control.process():
+                break
+            rclpy.spin_once(node, timeout_sec=0.01 if control else 0.05)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     except Exception as exc:
@@ -1005,11 +1181,8 @@ def main() -> int:
             raise
     finally:
         stop_event.set()
-        if timeline is not None:
-            timeline.close()
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        if not control:
+            reader.join(timeout=0.3)
         print("", flush=True)
     return 0
 

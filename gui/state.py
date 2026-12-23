@@ -154,6 +154,95 @@ def load_report(report_path) -> dict:
     return report
 
 
+def _rviz_bookmarks(segments):
+    if not isinstance(segments, dict):
+        return []
+    targets = segments.get("target_static")
+    rows = [("起点", segments.get("start_static"))]
+    if isinstance(targets, list):
+        rows.extend(("靶标", row) for row in targets)
+    rows.append(("终点", segments.get("end_static")))
+    marks = []
+    for label, row in rows:
+        if not isinstance(row, dict):
+            continue
+        start, end = row.get("start_ns"), row.get("end_ns")
+        origin = segments.get("origin_ns")
+        if start is None and end is None and type(origin) is int:
+            try:
+                start, end = (origin + round(float(row[k]) * 1e9)
+                              for k in ("start_offset_s", "end_offset_s"))
+            except (ValueError, KeyError, TypeError, OverflowError):
+                continue
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+            continue
+        ident = row.get("id")
+        if label == "靶标" and ident is not None:
+            label += f" {ident}"
+        marks.append(dict(label=label, id=ident, mid_ns=(start + end) // 2))
+    return marks
+
+
+def build_rviz_context(report):
+    """Return independent training/holdout sources and absolute timestamps."""
+    report = report or {}
+    gui = report.get("_gui") or {}
+    params = report.get("parameters") or {}
+    four = report.get("four_lidars") or {}
+    base = report.get("base_link") or {}
+    holdout = four.get("holdout") or {}
+    artifacts = report.get("artifacts") or {}
+    report_path = gui.get("report_path") or artifacts.get("calibration_report")
+    parent = Path(report_path).parent if report_path else None
+
+    def path(value):
+        if not isinstance(value, (str, Path)) or not str(value).strip():
+            return None
+        candidate = Path(value).expanduser()
+        return parent / candidate if parent else candidate
+
+    bag = path(params.get("bag") or four.get("bag") or base.get("bag"))
+    test = path(params.get("holdout_bag") or holdout.get("bag") or four.get("holdout_bag")
+                or base.get("holdout_bag"))
+    new = path(gui.get("calibrated_tf_static"))
+    if not (new and new.name.endswith("_calibrated_tf_static.yaml") and new.is_file()):
+        new = _find_calibrated_tf_static(parent, artifacts) if parent else None
+    if not new and not parent and bag and bag.is_dir():
+        new = _find_calibrated_tf_static(bag, artifacts)
+
+    def marks(section, files):
+        result = _rviz_bookmarks(section.get("segments"))
+        if result:
+            return result
+        for file in files:
+            if file:
+                try:
+                    result = _rviz_bookmarks(json.loads(file.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+                if result:
+                    return result
+        return []
+
+    train_files = [path(four.get("segments_path")),
+                   path((four.get("artifacts") or {}).get("segments.json")),
+                   path((artifacts.get("four_lidars") or {}).get("segments.json"))]
+    name = params.get("artifacts_name") or "lidar_calib_artifacts"
+    if parent:
+        train_files.append(parent / name / "segments.json")
+        if parent.name == "delivery":
+            train_files.append(parent.parent / "segments.json")
+    if bag:
+        train_files.append((bag.parent if bag.is_file() else bag) / name / "segments.json")
+    test_files = [path(holdout.get("segments_path")),
+                  path((holdout.get("artifacts") or {}).get("segments.json")),
+                  path((artifacts.get("four_lidars_holdout") or {}).get("segments.json"))]
+    test_files.extend(f.parent / "holdout/segments.json" for f in train_files if f)
+    return dict(bag=bag, holdout_bag=test, new_yaml=new,
+                bookmarks=marks(four, train_files) if bag else [],
+                holdout_bookmarks=marks(holdout, test_files) if test else [])
+
+
 def display(value):
     if value is None:
         return "—"

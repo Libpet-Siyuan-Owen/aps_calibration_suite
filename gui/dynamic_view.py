@@ -11,6 +11,7 @@ from calib.calibrate_four_lidars_joint import DEFAULT_FLAT_GROUND_WEIGHT
 from . import state
 from .base_link_panel import BaseLinkVizPanel
 from .jobs import BackgroundJob
+from .rviz_panel import RvizPanel
 from .target_3d_panel import Target3DPanel
 from .widgets import STATUS_COLORS, AcceptanceTable, Table
 
@@ -123,6 +124,9 @@ class DynamicView(ttk.Frame):
         self.cancel_button.pack(side="left", padx=5)
         self.load_button = ttk.Button(commands, text="加载已有报告…", command=self.choose_report)
         self.load_button.pack(side="left")
+        self.rviz = None
+        self.rviz_button = ttk.Button(commands, text="RViz 点云对比…", command=self.open_rviz)
+        self.rviz_button.pack(side="left", padx=5)
         ttk.Label(commands, textvariable=self.stage).pack(side="left", padx=12)
         self.progress = ttk.Progressbar(self, mode="determinate", maximum=100)
         self.progress.pack(fill="x", pady=(0, 4))
@@ -150,6 +154,8 @@ class DynamicView(ttk.Frame):
         self.export_button.pack(side="right")
         self.diagnostics = ttk.Button(header, text="完整诊断", command=self._show_diagnostics, state="disabled")
         self.diagnostics.pack(side="right", padx=8)
+        self.overview_rviz = ttk.Button(header, text="RViz 点云对比…", command=self.open_rviz)
+        self.overview_rviz.pack(side="right")
         self.pages = dict(four=four, target=self.target, base=self.base_link_viz)
         detail = ttk.LabelFrame(overview, text="检查详情 · 单击查看详情，双击打开专项页", padding=3)
         detail.pack(side="bottom", fill="x", pady=(4, 0))
@@ -179,6 +185,21 @@ class DynamicView(ttk.Frame):
         self.motion = self._table(base, "自检与跨包运动残差", state.MOTION_COLUMNS, height=3)
         self.ground = self._table(base, "自检与跨包地面残差", state.GROUND_COLUMNS, height=3)
         self._set_controls()
+
+    def open_rviz(self):
+        if self.rviz is None or not self.rviz.winfo_exists():
+            self.rviz = RvizPanel(self)
+        if not self.rviz.closing:
+            self.rviz.sync(self.report or {"parameters": {k: v.get() for k, v in self.inputs.items()}})
+            self.rviz.deiconify()
+            self.rviz.lift()
+            self.rviz.focus_set()
+
+    def close_rviz(self):
+        self.rviz_button.configure(state="disabled")
+        self.overview_rviz.configure(state="disabled")
+        if self.rviz is not None and self.rviz.winfo_exists():
+            self.rviz.close()
 
     def _tab(self, title):
         tab = ttk.Frame(self.results, padding=8)
@@ -394,6 +415,8 @@ class DynamicView(ttk.Frame):
         base = state.build_base_link_rows(report)
         rows = state.build_acceptance_rows(report)
         self.report = report
+        if self.rviz is not None and self.rviz.winfo_exists():
+            self.rviz.sync(report)
         decision = state.delivery_decision(report, rows)
         fg, bg = STATUS_COLORS[decision]
         label = {"PASS": "建议交付", "WARN": "需人工复核", "FAIL": "不建议交付"}[decision]

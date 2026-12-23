@@ -20,13 +20,15 @@ class APSCalibrationApp:
 
     def _poll(self):
         self.dynamic.poll()
-        if self.closing and not self.dynamic.job.busy and not self.dynamic.target.job.busy:
+        if (self.closing and not self.dynamic.job.busy and not self.dynamic.target.job.busy
+                and not (self.dynamic.rviz and self.dynamic.rviz.active)):
             self.root.destroy()
         else:
             self.root.after(50, self._poll)
 
     def close(self):
         self.closing = True
+        self.dynamic.close_rviz()
         self.dynamic.cancel_calibration()
         self.dynamic.start_button.configure(state="disabled")
         self.dynamic.load_button.configure(state="disabled")

@@ -1,0 +1,360 @@
+"""Offline comparison tests use only temporary bags, loopback DDS and a stand-in viewer."""
+import gc
+import io
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from rclpy.serialization import serialize_message
+import yaml
+
+from gui.app import APSCalibrationApp
+from gui.rviz_launcher import RVIZ, RvizLauncher, reserve_domain, ros_environment
+from gui.state import build_rviz_context
+from scripts.rviz import offline_ab_rviz as ab
+
+
+START = 1797324112204164526
+
+
+def segments(origin):
+    return dict(origin_ns=origin,
+                start_static=dict(id=1, start_ns=origin, end_ns=origin + 9),
+                target_static=[dict(id=7, start_offset_s=.11, end_offset_s=.13)],
+                end_static=dict(id=8, start_ns=origin + 200000000, end_ns=origin + 300000001))
+
+
+class ContextTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.report = dict(_gui=dict(report_path=self.root / "calibration_report.json"),
+                           parameters=dict(bag="train"), four_lidars=dict(bag="old"))
+
+    def test_single_and_unambiguous_vehicle_yaml_only(self):
+        for name in ("sensor_kit_calibration.yaml", "calibrated_extrinsics.yaml"):
+            (self.root / name).touch()
+            self.report["_gui"]["calibrated_tf_static"] = self.root / name
+            self.assertIsNone(build_rviz_context(self.report)["new_yaml"])
+        path = self.root / "a_calibrated_tf_static.yaml"
+        path.touch()
+        context = build_rviz_context(self.report)
+        self.assertEqual(context["bag"], self.root / "train")
+        self.assertEqual(context["new_yaml"], path)
+        self.assertFalse(context["holdout_bag"])
+        (self.root / "b_calibrated_tf_static.yaml").touch()
+        self.assertIsNone(build_rviz_context(self.report)["new_yaml"])
+        self.report["_gui"]["calibrated_tf_static"] = path
+        self.assertEqual(build_rviz_context(self.report)["new_yaml"], path)
+
+    def test_external_holdout_and_embedded_precedence(self):
+        root = self.root / "external"
+        (root / "holdout").mkdir(parents=True)
+        (root / "segments.json").write_text(json.dumps(segments(123)))
+        (root / "holdout/segments.json").write_text(json.dumps(segments(456)))
+        self.report["parameters"]["holdout_bag"] = "blind"
+        four = self.report["four_lidars"]
+        four.update(segments=segments(START), segments_path="external/segments.json")
+        context = build_rviz_context(self.report)
+        self.assertEqual([m["id"] for m in context["bookmarks"]], [1, 7, 8])
+        self.assertEqual([m["mid_ns"] for m in context["bookmarks"]],
+                         [START + 4, START + 120000000, START + 250000000])
+        self.assertEqual(context["holdout_bookmarks"][0]["mid_ns"], 460)
+        four.pop("segments")
+        self.assertEqual(build_rviz_context(self.report)["bookmarks"][0]["mid_ns"], 127)
+
+    def test_moved_delivery_and_custom_artifact_directory(self):
+        self.report["parameters"].update(artifacts_name="external", holdout_bag="blind")
+        root = self.root / "external"
+        (root / "holdout").mkdir(parents=True)
+        (root / "segments.json").write_text(json.dumps(segments(12)))
+        (root / "holdout/segments.json").write_text(json.dumps(segments(99)))
+        context = build_rviz_context(self.report)
+        self.assertEqual(context["bookmarks"][0]["mid_ns"], 16)
+        self.assertEqual(context["holdout_bookmarks"][0]["mid_ns"], 103)
+
+    def test_historical_paths_missing_and_bad_segments(self):
+        self.report.pop("parameters")
+        self.report["four_lidars"]["holdout"] = dict(bag="test", artifacts={"segments.json": "test.json"})
+        f = self.root / "test.json"
+        f.write_text(json.dumps(segments(234)))
+        context = build_rviz_context(self.report)
+        self.assertEqual(context["bag"], self.root / "old")
+        self.assertEqual(context["holdout_bag"], self.root / "test")
+        self.assertEqual(context["holdout_bookmarks"][0]["mid_ns"], 238)
+        f.write_text("{")
+        self.assertFalse(build_rviz_context(self.report)["holdout_bookmarks"])
+        self.report["four_lidars"] = {}
+        self.report["base_link"] = dict(bag="a", holdout_bag="b")
+        self.assertEqual(build_rviz_context(self.report)["holdout_bag"], self.root / "b")
+        self.assertFalse(build_rviz_context(None)["bookmarks"])
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_coalescing_and_barriers(self):
+        control = ab.Control(io.StringIO())
+        commands = [dict(seq=i, cmd="seek", t=i / 100) for i in range(1, 1001)]
+        commands += [dict(cmd="pause", seq=1001), dict(cmd="seek", seq=1002, abs_ns=START)]
+        control.read(map(json.dumps, commands))
+        self.assertEqual([(c["cmd"], c["seq"]) for c in control.pending],
+                         [("seek", 1000), ("pause", 1001), ("seek", 1002), ("quit", 1002)])
+
+    def test_invalid_commands_and_stale_sequences(self):
+        control = ab.Control(io.StringIO())
+        invalid = [dict(cmd="seek", abs_ns=float(START)), dict(cmd="step", delta=True),
+                   dict(cmd="speed", speed=3), dict(cmd="blink", enabled="false"),
+                   dict(cmd="mode", mode="BAD"), dict(cmd="seek", t=float("nan")),
+                   dict(cmd="seek", abs_ns=1, t=0), dict(cmd="play", seq=1)]
+        control.read(["{", "[]", '{"cmd":"pause","seq":1}'] +
+                     [json.dumps({"seq": 2, **c}) for c in invalid])
+        self.assertEqual([c["cmd"] for c in control.pending], ["error", "error", "pause"] +
+                         ["error"] * len(invalid) + ["quit"])
+
+    def test_status_rate_and_error_format(self):
+        out = io.StringIO()
+        control = ab.Control(out)
+        with patch.object(ab.time, "monotonic", return_value=4):
+            for _ in range(100):
+                control.process()
+            control.read(["{}"])
+            control.process()
+        events = [json.loads(line.removeprefix("APS_AB_JSON ")) for line in out.getvalue().splitlines()]
+        self.assertEqual([e["event"] for e in events], ["state", "error"])
+
+
+class PlaybackTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bag = Path(tmp.name) / "no tf #1.db3"
+        self.tf = self.bag.with_suffix(".yaml")
+        self.tf.write_text(yaml.safe_dump({"base_link": {
+            ab.FRAMES[s]: dict(x=1, y=0, z=1) for s in ab.SENSORS}}))
+        conn = sqlite3.connect(self.bag)
+        with conn:
+            conn.execute("CREATE TABLE topics(id INTEGER, name TEXT)")
+            conn.execute("CREATE TABLE messages(topic_id INTEGER, timestamp INTEGER, data BLOB)")
+            conn.execute("INSERT INTO messages VALUES(0, ?, NULL)", (START,))
+            for idx, (topic, sensor) in enumerate(ab.TOPICS.items(), 1):
+                conn.execute("INSERT INTO topics VALUES(?,?)", (idx, topic))
+                for i, offset in enumerate((10000000, 40000000, 200000000), 1):
+                    msg = ab.make_pointcloud2(np.ones((i, 3)), ab.FRAMES[sensor], ab.PointCloud2().header.stamp)
+                    conn.execute("INSERT INTO messages VALUES(?,?,?)", (idx, START + offset, serialize_message(msg)))
+        conn.close()
+
+    def test_adjacent_precise_seeks_do_not_share_cache(self):
+        timeline = ab.BagTimeline(self.bag)
+        self.addCleanup(timeline.close)
+        self.assertEqual(timeline.start_ns, START)
+        for t, count in ((.024999999, 1), (.025000001, 2), (.024999999, 1)):
+            self.assertEqual(len(timeline.read_frame_at(t)["front"]), count)
+
+    def run_player(self, commands, *extra):
+        args = [sys.executable, str(RVIZ / "offline_ab_rviz.py"), "--control-stdin",
+                "--bag", str(self.bag), "--new-yaml", str(self.tf), "--old-yaml", str(self.tf), *extra]
+        with reserve_domain() as domain:
+            proc = subprocess.run(args, env=ros_environment(domain), text=True, capture_output=True,
+                                  input="".join(json.dumps(dict(seq=i, **cmd)) + "\n"
+                                                for i, cmd in enumerate(commands, 1)), timeout=25)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(all(line.startswith("APS_AB_JSON ") for line in proc.stdout.splitlines()))
+        events = [json.loads(line[12:]) for line in proc.stdout.splitlines()]
+        self.assertEqual([e["event"] for e in events[:3]], ["indexing", "loading", "ready"])
+        self.assertTrue(events[-1]["quitting"])
+        self.assertFalse(any(e["event"] == "error" for e in events))
+        return events
+
+    def test_real_ros_commands_explicit_old_and_quit(self):
+        events = self.run_player([
+            dict(cmd="pause"), dict(cmd="seek", abs_ns=START + 25000001), dict(cmd="mode", mode="old"),
+            dict(cmd="mode", mode="new"), dict(cmd="step", delta=.1), dict(cmd="speed", speed=.25),
+            dict(cmd="play"), dict(cmd="blink", enabled=True), dict(cmd="quit")], "--play")
+        ack = {e["seq"]: e for e in events}
+        self.assertEqual(ack[2]["abs_ns"], START + 25000001)
+        self.assertEqual(ack[2]["points"]["front"], 2)
+        self.assertEqual([ack[i]["mode"] for i in (3, 4)], ["old", "new"])
+        self.assertEqual(ack[5]["abs_ns"], START + 125000001)
+        self.assertEqual(ack[6]["speed"], .25)
+        self.assertFalse(ack[7]["paused"])
+        self.assertTrue(ack[8]["blink"])
+        self.assertIn("base_link", ack[9]["diff_summary"])
+
+    def test_snapshot_cli_export_and_control_without_keyboard(self):
+        snapshot = self.bag.with_suffix(".npz")
+        player = [sys.executable, str(RVIZ / "offline_ab_rviz.py")]
+        with reserve_domain() as domain:
+            env = ros_environment(domain)
+            subprocess.run(player + ["--bag", str(self.bag), "--old-yaml", str(self.tf), "--time", "0",
+                                     "--save-snapshot", str(snapshot)], env=env, capture_output=True,
+                           check=True, timeout=20)
+            proc = subprocess.run(player + ["--snapshot", str(snapshot), "--new-yaml", str(self.tf),
+                                            "--control-stdin"], env=env, capture_output=True,
+                                  input='{"seq":1,"cmd":"mode","mode":"old"}\n', text=True, timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        events = [json.loads(line[12:]) for line in proc.stdout.splitlines()]
+        self.assertEqual(events[-1]["mode"], "old")
+        self.assertTrue(events[-1]["paused"])
+        self.assertEqual(events[-1]["duration"], 0)
+        self.assertNotIn("按键", proc.stderr)
+
+    def test_real_static_bag_uses_same_epoch_and_eof(self):
+        events = self.run_player([dict(cmd="seek", t=.025000001)])
+        self.assertTrue(events[2]["paused"])
+        self.assertEqual(events[-1]["abs_ns"], START + 25000001)
+        self.assertEqual(events[-1]["points"]["front"], 2)
+
+
+class LauncherTests(unittest.TestCase):
+    def test_local_environment_domain_lock_and_busy_udp(self):
+        original = dict(os.environ)
+        with reserve_domain() as first, reserve_domain() as second:
+            self.assertNotEqual(first, second)
+            env = ros_environment(first)
+            self.assertEqual(env["ROS_DOMAIN_ID"], str(first))
+            self.assertEqual(env["RMW_IMPLEMENTATION"], "rmw_cyclonedds_cpp")
+            self.assertEqual(env["CYCLONEDDS_URI"], (RVIZ / "cyclonedds_local.xml").as_uri())
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("127.0.0.1", 7400 + 250 * first + 51))
+            with reserve_domain() as other:
+                self.assertNotEqual(first, other)
+        self.assertEqual(original, dict(os.environ))
+
+    def test_missing_rviz_preflight(self):
+        launcher = RvizLauncher()
+        with patch("gui.rviz_launcher.shutil.which", return_value=None), patch.object(launcher, "_supervise") as start:
+            launcher._run([])
+            start.assert_not_called()
+        self.assertIn("rviz2", launcher.events.get_nowait()["message"])
+
+    def test_viewer_crash_reaps_stubborn_grandchild_and_sends_quit(self):
+        launcher = RvizLauncher()
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            player = [sys.executable, "-c",
+                      "import sys,pathlib; pathlib.Path(sys.argv[1]).write_text(input())", str(folder / "quit")]
+            child = ("import os,signal,time,pathlib,sys; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+                     "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)")
+            viewer = [sys.executable, "-c", """
+import subprocess, sys, pathlib, time
+subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])
+while not pathlib.Path(sys.argv[2]).exists():
+    time.sleep(.01)
+sys.exit(7)
+""", child, str(folder / "child")]
+            launcher._supervise(player, viewer, dict(os.environ))
+            self.assertIn("7", launcher.events.get_nowait()["message"])
+            self.assertEqual(json.loads((folder / "quit").read_text())["cmd"], "quit")
+            pid = int((folder / "child").read_text())
+            wait_for(lambda: not Path(f"/proc/{pid}").exists())
+            launcher.stop()
+            launcher.stop()
+
+    def test_player_exit_stops_viewer(self):
+        launcher = RvizLauncher()
+        launcher._supervise([sys.executable, "-c", "raise SystemExit(8)"],
+                            [sys.executable, "-c", "import time; time.sleep(30)"], dict(os.environ))
+        self.assertIn("8", launcher.events.get_nowait()["message"])
+
+
+def wait_for(condition, update=lambda: None, timeout=5):
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        update()
+        time.sleep(.01)
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        gc.collect()
+        self.addCleanup(gc.collect)
+        self.root = tk.Tk()
+        self.errors = []
+        self.root.report_callback_exception = lambda *args: self.errors.append(args)
+        self.app = APSCalibrationApp(self.root)
+        self.view = self.app.dynamic
+        self.view.report = dict(parameters=dict(bag="a.mcap", holdout_bag="b.db3"),
+                                four_lidars=dict(segments=segments(START), holdout=dict(segments=segments(123))))
+        self.view.rviz_button.invoke()
+        self.root.update()
+        self.panel = self.view.rviz
+        self.event = dict(event="ready", seq=0, duration=10., t=2., mode="new", paused=False,
+                          speed=1., blink=False, diff_summary="base_link")
+
+    def tearDown(self):
+        if not self.app.closing:
+            self.app.close()
+            self.root.mainloop()
+        self.assertEqual(self.errors, [])
+
+    def test_single_instance_resync_and_manual_snapshot(self):
+        panel = self.panel
+        self.view.report["parameters"]["bag"] = "other.mcap"
+        self.view.overview_rviz.invoke()
+        self.assertIs(self.view.rviz, panel)
+        self.assertEqual(panel.source.get(), "other.mcap")
+        panel.test.invoke()
+        self.assertEqual(panel.source.get(), "b.db3")
+        panel.source.set("manual.npz")
+        self.view.rviz_button.invoke()
+        self.assertEqual(panel.source.get(), "manual.npz")
+        self.assertFalse(panel.dynamic.get())
+        panel._event(self.event)
+        self.assertTrue(panel.slider.instate(["disabled"]))
+        self.assertTrue(panel.buttons[0].instate(["disabled"]))
+        self.assertEqual(panel.modes[0]["state"], "normal")
+        panel.close()
+        self.view.rviz_button.invoke()
+        self.assertIsNot(self.view.rviz, panel)
+
+    def test_bookmarks_and_throttled_drag_ignore_stale_state(self):
+        panel = self.panel
+        with patch.object(panel.launcher, "send", return_value=12) as send:
+            panel.test.invoke()
+            panel._event(self.event)
+            panel.buttons[1].invoke()
+            send.assert_called_once_with("seek", abs_ns=120000123)
+            send.reset_mock()
+            panel._press(None)
+            for i in range(100):
+                panel.slider.set(i / 10)
+            send.assert_called_once_with("pause")
+            panel._event(dict(self.event, event="state"))
+            self.assertEqual(panel.position.get(), 9.9)
+            wait_for(lambda: send.call_count == 2, self.root.update)
+            panel.slider.set(4)
+            panel._release(None)
+            self.assertEqual(send.call_count, 3)
+            send.assert_called_with("seek", t=4.)
+            panel._event(dict(self.event, event="state", seq=11))
+            self.assertEqual(panel.position.get(), 4.)
+            panel._event(dict(self.event, event="state", seq=12))
+            self.assertEqual(panel.position.get(), 2.)
+            self.assertIsNone(panel.pending_seek)
+
+    def test_main_close_waits_for_pair_and_running_preserves_context(self):
+        panel = self.panel
+        with patch.object(panel.launcher, "_run", side_effect=lambda _: time.sleep(.25)):
+            panel.source.set(str(RVIZ))
+            panel.new.set(str(RVIZ / "cyclonedds_local.xml"))
+            panel.dirty = False
+            panel.start()
+            self.view.overview_rviz.invoke()
+            self.assertEqual(panel.source.get(), str(RVIZ))
+            self.assertTrue(panel.active)
+            self.app.close()
+            self.root.mainloop()
+            self.assertFalse(panel.active)
+            self.assertFalse(panel.launcher.busy)
