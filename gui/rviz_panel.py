@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from .rviz_launcher import RvizLauncher
-from .rviz_topmost import RailTopmost, is_wslg
+from .rviz_topmost import RailTopmost, X11Topmost, is_wslg
 from .state import build_rviz_context
 
 
@@ -13,7 +13,7 @@ class RvizPanel(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
         title = "RViz 点云对比 · 离线"
-        self._rail = None
+        self._rail = self._x11 = self._key_timer = None
         self._wslg = self.tk.call("tk", "windowingsystem") == "x11" and is_wslg()
         if self._wslg:
             # Distinguish simultaneous panels across GUI processes.
@@ -52,6 +52,7 @@ class RvizPanel(tk.Toplevel):
         self.pin_button = ttk.Checkbutton(top, text="总在最前", variable=self.pinned, command=self._pin)
         self.pin_button.pack(side="right")
         self.bind("<Map>", self._mapped)
+        self.bind("<Unmap>", self._unmapped)
         for label, var in (("点云来源", self.source), ("NEW 整车", self.new), ("OLD 可选", self.old)):
             line = row()
             ttk.Label(line, text=label, width=10).pack(side="left")
@@ -127,7 +128,45 @@ class RvizPanel(tk.Toplevel):
         # Tk on X11 sends the _NET_WM_STATE_ABOVE ClientMessage itself.
         self.attributes("-topmost", enabled)
         if self._rail:
+            self._detach_input()
+            if enabled:
+                try:
+                    self._x11 = X11Topmost(self)
+                except OSError:
+                    self.status.configure(text="WSLg 输入同步不可用，已取消置顶")
+                    self.pinned.set(False)
+                    self.attributes("-topmost", False)
+                    enabled = False
+                else:
+                    self._sync_keys()
             self._rail.set(enabled)
+
+    def _route_shortcuts(self):
+        # Tk can retain a logical focus widget while X keys go to RViz.
+        # Use the actual HWND foreground state, except during text entry
+        # and modal grabs (including the Tcl-created combobox popup).
+        if not (self.ready and not self.closing and self._rail.foreground):
+            return False
+        if self.tk.call("grab", "current", self):
+            return False
+        focus = self.tk.call("focus", "-displayof", self)
+        return not focus or self.tk.call("winfo", "class", focus) not in ("Entry", "TEntry")
+
+    def _unmapped(self, event):
+        if event.widget is self:
+            self._detach_input()
+
+    def _sync_keys(self):
+        self._x11.shortcuts(self._route_shortcuts())
+        self._key_timer = self.after(15, self._sync_keys)
+
+    def _detach_input(self):
+        if self._key_timer:
+            self.after_cancel(self._key_timer)
+            self._key_timer = None
+        if self._x11:
+            self._x11.close()
+            self._x11 = None
 
     def _mapped(self, event):
         widget = event.widget
@@ -154,6 +193,7 @@ class RvizPanel(tk.Toplevel):
             return "break"
 
     def destroy(self):
+        self._detach_input()
         if self._rail:
             self._rail.close()
         super().destroy()
@@ -271,7 +311,7 @@ class RvizPanel(tk.Toplevel):
         self.seek_seq = 0
         self.focus_set()
         self.refresh()
-        self.after(30, self._poll)
+        self.after(15, self._poll)
 
     def _event(self, event):
         kind = event["event"]
@@ -300,15 +340,30 @@ class RvizPanel(tk.Toplevel):
 
     def _poll(self):
         busy = self.launcher.busy
-        while True:
+        # A burst of acknowledgements must yield to Tk input. Consecutive
+        # state snapshots supersede one another, never ready/error/exit.
+        latest = None
+        exhausted = False
+        for _ in range(64):
             try:
                 event = self.launcher.events.get_nowait()
             except Empty:
                 break
-            if not self.stopping:
-                self._event(event)
-        if busy:
-            self.after(30, self._poll)
+            if self.stopping:
+                continue
+            if event["event"] == "state":
+                latest = event
+                continue
+            if latest:
+                self._event(latest)
+                latest = None
+            self._event(event)
+        else:
+            exhausted = True
+        if latest:
+            self._event(latest)
+        if busy or exhausted:
+            self.after(1 if exhausted else 15, self._poll)
             return
         self.active = self.ready = False
         self._cancel_drag()

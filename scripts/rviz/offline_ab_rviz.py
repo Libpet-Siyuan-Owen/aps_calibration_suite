@@ -204,6 +204,7 @@ class BagTimeline:
         self._db3_entries: list[tuple[Path, int, int, sqlite3.Connection]] = []
         self._cache: OrderedDict[int, dict[str, np.ndarray]] = OrderedDict()
         self._max_cache = 40
+        self._mcap_window = None
         try:
             self._open_files()
         except Exception:
@@ -272,7 +273,10 @@ class BagTimeline:
         self._mcap_entries.clear()
         self._db3_entries.clear()
 
-    def read_frame_at(self, rel_s: float) -> dict[str, np.ndarray]:
+    def read_frame_at(self, rel_s: float, *, interrupted=None) -> dict[str, np.ndarray] | None:
+        """Only automatic playback may abandon an in-flight read for a command."""
+        if interrupted and interrupted():
+            return None
         rel_clamped = max(0.0, min(self.duration_s, float(rel_s)))
         # Two bookmarks in one tenth of a second can straddle a frame boundary.
         key = self.start_ns + round(rel_clamped * 1e9)
@@ -285,34 +289,40 @@ class BagTimeline:
         win_start = max(self.start_ns, target_ns - 140_000_000)
         win_end = min(self.end_ns + 1, target_ns + 140_000_000)
 
-        best: dict[str, tuple[int, np.ndarray]] = {}
+        # Only decode the nearest usable return. A 280 ms window normally
+        # contains multiple full scans per sensor. Keep the original tie order.
+        candidates = {sensor: [] for sensor in SENSORS}
 
         def _consider(topic: str, raw: bytes, log_ns: int) -> None:
             sensor = self.topic_to_sensor.get(topic)
-            if sensor is None:
-                return
-            dt = abs(log_ns - target_ns)
-            prev = best.get(sensor)
-            if prev is not None and dt >= prev[0]:
-                return
-            msg = deserialize_message(raw, PointCloud2)
-            xyz = read_xyz(msg)
-            if xyz.size == 0:
-                return
-            finite = np.isfinite(xyz).all(axis=1)
-            xyz = xyz[finite].astype(np.float32, copy=False)
-            fid = getattr(msg.header, "frame_id", "").lstrip("/")
-            if fid:
-                self.frame_ids[sensor] = fid
-            best[sensor] = (dt, xyz)
+            if sensor is not None:
+                candidates[sensor].append((abs(log_ns - target_ns), raw))
 
         for _, s_ns, e_ns, _stream, reader in self._mcap_entries:
             if e_ns < win_start or s_ns > win_end:
                 continue
-            for _, channel, message in reader.iter_messages(
-                topics=self.topics, start_time=win_start, end_time=win_end, log_time_order=False
-            ):
-                _consider(channel.topic, message.data, int(message.log_time))
+            # Consecutive 100 ms ticks overlap by 180 ms. Reuse one window
+            # of raw records during forward playback, keeping file order for
+            # random seeks and split bags.
+            rolling = interrupted is not None and len(self._mcap_entries) == 1
+            start = win_start
+            records = []
+            if rolling and self._mcap_window:
+                left, right, previous = self._mcap_window
+                if left <= win_start < right <= win_end:
+                    records = [rec for rec in previous if rec[2] >= win_start]
+                    start = right
+            if start < win_end:
+                for _, channel, message in reader.iter_messages(
+                    topics=self.topics, start_time=start, end_time=win_end, log_time_order=False
+                ):
+                    if interrupted and interrupted():
+                        return None
+                    records.append((channel.topic, message.data, int(message.log_time)))
+            if rolling:
+                self._mcap_window = (win_start, win_end, records)
+            for record in records:
+                _consider(*record)
 
         if self._db3_entries:
             placeholders = ",".join("?" for _ in self.topics)
@@ -327,12 +337,28 @@ class BagTimeline:
                 if e_ns < win_start or s_ns > win_end:
                     continue
                 for topic_name, raw, ts in conn.execute(sql, params):
+                    if interrupted and interrupted():
+                        return None
                     _consider(str(topic_name), bytes(raw), int(ts))
 
-        clouds = {
-            s: best[s][1] if s in best else np.empty((0, 3), dtype=np.float32)
-            for s in SENSORS
-        }
+        clouds = {}
+        frame_ids = {}
+        for sensor, scans in candidates.items():
+            clouds[sensor] = np.empty((0, 3), dtype=np.float32)
+            for _, raw in sorted(scans, key=lambda scan: scan[0]):
+                if interrupted and interrupted():
+                    return None
+                msg = deserialize_message(raw, PointCloud2)
+                xyz = read_xyz(msg)  # already removes non-finite points
+                if xyz.size:
+                    clouds[sensor] = xyz.astype(np.float32, copy=False)
+                    fid = msg.header.frame_id.lstrip("/")
+                    if fid:
+                        frame_ids[sensor] = fid
+                    break
+        if interrupted and interrupted():
+            return None
+        self.frame_ids.update(frame_ids)
         self._cache[key] = clouds
         if len(self._cache) > self._max_cache:
             self._cache.popitem(last=False)
@@ -458,6 +484,7 @@ class OfflineABNode(Node):
         # Dynamic playback state (enabled when timeline is provided)
         self.timeline = timeline
         self.controlled = controlled
+        self.control_pending = None
         self.playing = timeline is not None and autoplay
         self.cur_time_s = float(start_time_s)
         self.play_rates = (0.25, 0.5, 1.0, 2.0)
@@ -543,14 +570,18 @@ class OfflineABNode(Node):
             tag = "OLD (旧/原厂外参)" if self.mode == "old" else "NEW (新/标定外参)"
             print(f"\r>>> 当前外参: [{tag}]  ({self.labels[self.mode]})                    ", flush=True)
 
-    def seek_to(self, target_s: float, *, pause: bool = False) -> None:
+    def seek_to(self, target_s: float, *, pause: bool = False, interrupted=None) -> None:
         if self.timeline is None:
             return
         with self._lock:
-            self.cur_time_s = max(0.0, min(self.timeline.duration_s, float(target_s)))
+            target = max(0.0, min(self.timeline.duration_s, float(target_s)))
+            clouds = self.timeline.read_frame_at(target, interrupted=interrupted)
+            if clouds is None:
+                return  # keep the last published timestamp and all four clouds
+            self.cur_time_s = target
             if pause:
                 self.playing = False
-            self.clouds = self.timeline.read_frame_at(self.cur_time_s)
+            self.clouds = clouds
             self._rebuild_cloud_messages()
             self._last_step_wall = time.monotonic()
         self.publish_all()
@@ -657,7 +688,8 @@ class OfflineABNode(Node):
                         steps = int((now - self._last_step_wall) / step_wall)
                         tick = self._last_step_wall + steps * step_wall
                         nxt = min(self.timeline.duration_s, self.cur_time_s + steps * 0.1)
-                        self.seek_to(nxt, pause=nxt >= self.timeline.duration_s)
+                        self.seek_to(nxt, pause=nxt >= self.timeline.duration_s,
+                                     interrupted=self.control_pending)
                         self._last_step_wall = tick
                         return
                     nxt = self.cur_time_s + 0.1
@@ -710,7 +742,8 @@ class OfflineABNode(Node):
         for s, pc_msg in sensor_msgs.items():
             pc_msg.header.stamp = stamp
             self.pc_pubs[s].publish(pc_msg)
-            time.sleep(stagger)
+            if not self.controlled:
+                time.sleep(stagger)
 
         # 3. Fused base_link cloud for Concatenated_Z_Height + raw right 40cm hemisphere
         fused_msg.header.stamp = stamp
@@ -1164,6 +1197,7 @@ def run(args, control, stack):
     stop_event = threading.Event()
     if control:
         control.node = node
+        node.control_pending = lambda: bool(control.pending)
         control.emit("ready")
         reader = threading.Thread(target=control.read, args=(sys.stdin.buffer,), daemon=True)
     else:
@@ -1171,8 +1205,12 @@ def run(args, control, stack):
     reader.start()
     try:
         while rclpy.ok() and not stop_event.is_set():
-            if control and not control.process():
-                break
+            if control:
+                if not control.process():
+                    break
+                # Do not insert another costly playback tick between commands.
+                if control.pending:
+                    continue
             rclpy.spin_once(node, timeout_sec=0.01 if control else 0.05)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass

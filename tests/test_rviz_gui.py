@@ -1,5 +1,6 @@
 """Offline comparison tests use only temporary bags, loopback DDS and a stand-in viewer."""
 import base64
+import ctypes
 import gc
 import io
 import json
@@ -10,10 +11,11 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Lock
 import time
 import tkinter as tk
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 from rclpy.serialization import serialize_message
@@ -22,7 +24,7 @@ import yaml
 from gui.app import APSCalibrationApp
 from gui.rviz_launcher import RVIZ, RvizLauncher, reserve_domain, ros_environment
 from gui.rviz_panel import RvizPanel
-from gui.rviz_topmost import RailTopmost, is_wslg
+from gui.rviz_topmost import RailTopmost, X11Topmost, is_wslg
 from gui.state import build_rviz_context
 from scripts.rviz import offline_ab_rviz as ab
 
@@ -163,6 +165,64 @@ class PlaybackTests(unittest.TestCase):
         for t, count in ((.024999999, 1), (.025000001, 2), (.024999999, 1)):
             self.assertEqual(len(timeline.read_frame_at(t)["front"]), count)
 
+    def test_decode_nearest_only_stable_tie_and_empty_fallback(self):
+        with sqlite3.connect(self.bag) as conn:
+            empty = ab.make_pointcloud2(np.empty((0, 3)), "empty", ab.PointCloud2().header.stamp)
+            conn.execute("UPDATE messages SET data=? WHERE topic_id=1 AND timestamp=?",
+                         (serialize_message(empty), START + 40000000))
+        conn.close()
+        timeline = ab.BagTimeline(self.bag)
+        self.addCleanup(timeline.close)
+        with patch.object(ab, "deserialize_message", wraps=ab.deserialize_message) as decode:
+            tied = timeline.read_frame_at(.025)
+            self.assertEqual([len(scan) for scan in tied.values()], [1] * 4)
+            self.assertEqual(decode.call_count, 4)
+            nearest = timeline.read_frame_at(.04)
+            self.assertEqual(sorted(map(len, nearest.values())), [1, 2, 2, 2])
+            self.assertEqual(decode.call_count, 9)
+            self.assertNotIn("empty", timeline.frame_ids.values())
+
+    def test_interrupted_tick_keeps_last_published_frame(self):
+        timeline = ab.BagTimeline(self.bag)
+        self.addCleanup(timeline.close)
+        old = timeline.read_frame_at(.01)
+        node = Mock(timeline=timeline, cur_time_s=.01, clouds=old, playing=True, _lock=Lock())
+        pending = Mock(side_effect=[False, False, True])
+        ab.OfflineABNode.seek_to(node, .04, pause=True, interrupted=pending)
+        self.assertEqual(node.cur_time_s, .01)
+        self.assertTrue(node.playing)
+        self.assertIs(node.clouds, old)
+        node._rebuild_cloud_messages.assert_not_called()
+        node.publish_all.assert_not_called()
+        self.assertEqual(len(timeline.read_frame_at(.04)["front"]), 2)
+
+    def test_mcap_forward_overlap_uses_only_new_records(self):
+        timeline = ab.BagTimeline(self.bag)
+        self.addCleanup(timeline.close)
+        timeline.close()
+        timeline.end_ns = START + 500000000
+        timeline.duration_s = .5
+        channel = Mock(topic=next(iter(ab.TOPICS)))
+        sensor = ab.TOPICS[channel.topic]
+        messages = []
+        for i in range(1, 6):
+            msg = ab.make_pointcloud2(np.ones((i, 3)), ab.FRAMES[sensor], ab.PointCloud2().header.stamp)
+            messages.append(Mock(log_time=START + i * 100000000, data=serialize_message(msg)))
+
+        def read(*, start_time, end_time, **_):
+            for message in messages:
+                if start_time <= message.log_time < end_time:
+                    yield None, channel, message
+
+        reader = Mock()
+        reader.iter_messages.side_effect = read
+        timeline._mcap_entries.append((self.bag, START, timeline.end_ns, io.BytesIO(), reader))
+        for t, count in ((.1, 1), (.2, 2), (.3, 3), (.11, 1)):
+            frame = timeline.read_frame_at(t, interrupted=lambda: False)
+            self.assertEqual(len(frame[sensor]), count)
+        starts = [c.kwargs["start_time"] - START for c in reader.iter_messages.call_args_list]
+        self.assertEqual(starts, [0, 240000000, 340000000, 0])
+
     def run_player(self, commands, *extra):
         args = [sys.executable, str(RVIZ / "offline_ab_rviz.py"), "--control-stdin",
                 "--bag", str(self.bag), "--new-yaml", str(self.tf), "--old-yaml", str(self.tf), *extra]
@@ -183,7 +243,9 @@ class PlaybackTests(unittest.TestCase):
             dict(cmd="pause"), dict(cmd="seek", abs_ns=START + 25000001), dict(cmd="mode", mode="old"),
             dict(cmd="mode", mode="new"), dict(cmd="step", delta=.1), dict(cmd="speed", speed=.25),
             dict(cmd="play"), dict(cmd="blink", enabled=True), dict(cmd="quit")], "--play")
+        self.assertFalse(events[2]["paused"])
         ack = {e["seq"]: e for e in events}
+        self.assertTrue(ack[1]["paused"])
         self.assertEqual(ack[2]["abs_ns"], START + 25000001)
         self.assertEqual(ack[2]["points"]["front"], 2)
         self.assertEqual([ack[i]["mode"] for i in (3, 4)], ["old", "new"])
@@ -289,7 +351,9 @@ class RailTests(unittest.TestCase):
     def test_hidden_helper_reuses_pipe_and_stops_on_close(self):
         output = io.BytesIO()
         with patch.dict(os.environ, WSL_DISTRO_NAME="Ubuntu"), patch("gui.rviz_topmost.subprocess.Popen") as popen:
-            popen.return_value.__enter__.return_value.stdin = output
+            proc = popen.return_value.__enter__.return_value
+            proc.stdin.write.side_effect = output.write
+            proc.stdout = io.BytesIO(b"1\n0\n")
             bridge = RailTopmost("浮窗 [123]")
             bridge.set(True)
             bridge.set(False)
@@ -302,7 +366,52 @@ class RailTests(unittest.TestCase):
             title, *values = output.getvalue().splitlines()
             self.assertEqual(base64.b64decode(title).decode(), "浮窗 [123] (Ubuntu)|浮窗 [123]")
             self.assertEqual(values, [b"1", b"0"])
+            proc.stdin.close.assert_called_once()
             popen.return_value.__exit__.assert_called_once()
+
+    def test_x11_restack_only_managed_frames_without_focus(self):
+        sync = X11Topmost.__new__(X11Topmost)
+        sync.x, sync.panel, sync.free = Mock(), Mock(), Mock()
+        sync.conn, sync.frame = 1, 123
+        sync.panel.tk.call.return_value = ""
+
+        def dispatch(*events):
+            buffers = [ctypes.create_string_buffer(bytes(e)) for e in events]
+            sync.x.xcb_poll_for_event.side_effect = [*map(ctypes.addressof, buffers), None]
+            sync._events()
+
+        dispatch([19] + [0] * 11 + [1], [22] + [0] * 25 + [1])
+        sync.x.xcb_configure_window.assert_not_called()
+        dispatch([19], [22])
+        sync.x.xcb_configure_window.assert_called_once()
+        self.assertEqual(sync.x.xcb_configure_window.call_args.args[:3], (1, 123, 64))
+        changes = sync.x.xcb_change_window_attributes.call_args_list
+        self.assertEqual([c.args[3]._obj.value for c in changes], [1, 0])
+        sync.x.xcb_set_input_focus.assert_not_called()
+        sync.panel.tk.call.return_value = ".dialog"
+        dispatch([19])
+        sync.x.xcb_configure_window.assert_called_once()
+
+    def test_x11_shortcuts_scoped_to_accelerators_and_recheck_foreground(self):
+        sync = X11Topmost.__new__(X11Topmost)
+        sync.x, sync.panel, sync.free = Mock(), Mock(), Mock()
+        sync.conn, sync.root = 1, 123
+        sync.enabled, sync.keys = False, {65: "space", 38: "a"}
+        toggle = Mock()
+        sync.panel.shortcuts = {"space": toggle}
+        sync.shortcuts(True)
+        sync.shortcuts(True)
+        grabs = sync.x.xcb_grab_key.call_args_list
+        self.assertEqual(len(grabs), 12)
+        self.assertEqual({c.args[4] for c in grabs}, {65, 38})
+        self.assertFalse(any(c.args[3] & 0x0c for c in grabs))
+        key = ctypes.create_string_buffer(bytes([2, 65]), 32)
+        sync.panel._route_shortcuts.side_effect = [True, False]
+        sync.x.xcb_poll_for_event.side_effect = [ctypes.addressof(key)] * 2 + [None]
+        sync._events()
+        toggle.invoke.assert_called_once()
+        sync.shortcuts(False)
+        self.assertEqual(sync.x.xcb_ungrab_key.call_count, len(grabs))
 
     def test_interop_failure_does_not_raise_on_toggle_or_close(self):
         with (patch.dict(os.environ, WSL_DISTRO_NAME="Ubuntu"),
@@ -430,15 +539,69 @@ class PanelTests(unittest.TestCase):
             bridge.assert_called_once_with(panel.title())
             with patch.object(panel, "attributes") as tk_pin:
                 panel.pin_button.invoke()
+                self.assertIsNotNone(panel._x11)
                 panel.withdraw()
                 self.root.update()
+                self.assertIsNone(panel._x11)
                 panel.deiconify()
                 self.root.update()
                 panel.pin_button.invoke()
                 self.assertEqual(tk_pin.call_args_list, [call("-topmost", v) for v in (True, True, False)])
+                self.assertIsNone(panel._key_timer)
+                self.assertIsNone(panel._x11)
                 self.assertEqual(bridge.return_value.set.call_args_list, [call(True), call(True), call(False)])
             panel.close()
             bridge.return_value.close.assert_called_once_with()
+
+    def test_stale_x_focus_shortcuts_require_foreground_and_no_entry_or_grab(self):
+        panel = self.panel
+        panel._rail = Mock(foreground=True)
+        self.assertFalse(panel._route_shortcuts())
+        panel._event(self.event)
+        self._keys(panel.toggle)
+        self.assertTrue(panel._route_shortcuts())
+        panel._rail.foreground = False
+        self.assertFalse(panel._route_shortcuts())
+        panel._rail.foreground = True
+        self._keys(panel.inputs[0])
+        self.assertFalse(panel._route_shortcuts())
+        self._keys(panel)
+        panel.grab_set()
+        try:
+            self.assertFalse(panel._route_shortcuts())
+        finally:
+            panel.grab_release()
+
+    def test_burst_yields_and_preserves_ready_error_and_exit(self):
+        panel = self.panel
+        panel.active, panel.stopping, panel.error = True, False, None
+        events = panel.launcher.events
+        events.put(self.event)
+        for i in range(100):
+            events.put(dict(self.event, event="state", seq=i))
+        events.put(dict(event="error", message="test"))
+        events.put(dict(event="exit", message="exit"))
+        with patch.object(panel, "after") as after, patch.object(panel, "_event", wraps=panel._event) as render:
+            panel._poll()
+            after.assert_called_once_with(1, panel._poll)
+            self.assertEqual(events.qsize(), 39)
+            self.assertTrue(panel.active and panel.ready)
+            self.assertEqual(render.call_args.args[0]["seq"], 62)
+            panel._poll()
+            self.assertEqual([c.args[0]["event"] for c in render.call_args_list],
+                             ["ready", "state", "state", "error", "exit"])
+            self.assertFalse(panel.active)
+            self.assertEqual(panel.status["text"], "test")
+
+    def test_failed_input_sync_cancels_visual_pin(self):
+        panel = self.panel
+        panel._rail = Mock()
+        with patch("gui.rviz_panel.X11Topmost", side_effect=OSError), patch.object(panel, "attributes") as attrs:
+            panel.pin_button.invoke()
+            self.assertFalse(panel.pinned.get())
+            panel._rail.set.assert_called_once_with(False)
+            self.assertEqual(attrs.call_args_list, [call("-topmost", True), call("-topmost", False)])
+            self.assertIsNone(panel._key_timer)
 
     def test_native_topmost_without_rail(self):
         with patch("gui.rviz_panel.RailTopmost") as bridge:
