@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="#record">录包指令</a> · <a href="#setup">安装</a> · <a href="#collect">8 字采集</a> · <a href="#pipeline">架构</a> · <a href="#start">快速上手</a> · <a href="#rviz">RViz2 验收</a> · <a href="#delivery">交付</a> · <a href="#gates">质量门禁</a> · <a href="#tree">目录</a>
+  <a href="#record">录包指令</a> · <a href="#setup">安装</a> · <a href="#collect">8 字采集</a> · <a href="#pipeline">架构</a> · <a href="#start">快速上手</a> · <a href="#rviz">RViz2 验收</a> · <a href="#delivery">交付</a> · <a href="https://github.com/Libpet-Siyuan-Owen/aps_calibration_suite/tree/extrinsics"><strong>全车外参汇总 (<code>extrinsics</code>)</strong></a> · <a href="#gates">质量门禁</a> · <a href="#tree">目录</a>
 </p>
 
 **APS Calibration Suite** 为 APS 无人车提供「一包两标 + 四停复验」。用一个三面体靶标，录制一段 **60–120 秒的 8 字路线**，在起点、两次过靶和终点各停稳一次。动态段联合标定四雷达、IMU、`base_link` 和轮速内参，四段静止数据用于地面检查、传感器体检和靶标复验。
@@ -44,6 +44,7 @@ ros2 bag record -s mcap --max-cache-size 1073741824 \
 | 首次标定 | [安装依赖](#setup) → [按图采集](#collect) → [启动 GUI 或 CLI](#start) |
 | 复核外参 | [实车远程观察](#live) · [静止帧 A/B](#static) · [动态回放](#play) |
 | 准备交付 | [核对门禁](#gates) → [检查整车 YAML 与报告](#delivery) |
+| 获取全车外参 | [独立外参分支 `extrinsics`](https://github.com/Libpet-Siyuan-Owen/aps_calibration_suite/tree/extrinsics)（与主代码物理隔离，改代码推送绝不覆盖） |
 
 <details>
 <summary>与静态六包标定工具 V05 的差异</summary>
@@ -447,6 +448,9 @@ NEW=outputs/aps003_delivery/aps003_calibrated_tf_static.yaml
 | `target_eval/scenes/<seg_id>/{clouds.npz, scene_meta.json}` | 离线 3D 靶标复验场景缓存，连同交付目录拷贝即可在无原 MCAP 包环境下打开 GUI 查看 3D 重合与重算 ROI。 |
 | `<bag>/lidar_calib_artifacts/` | 包内可复用缓存（`tracks/`、`patches/`、`segments.json`、`channel_bias_mod4.json`、`wheel_signal_cache.npz`、`base_link/{train_lo,corrected_lio}.npz`），支持断点续跑与热跑复用。 |
 
+> [!TIP]
+> **全车已验收外参汇总**统一归档于独立分支 **[`extrinsics`](https://github.com/Libpet-Siyuan-Owen/aps_calibration_suite/tree/extrinsics)**（`extrinsics/` 目录）。日常在 `main` 分支修改代码并推送不会触碰或覆盖外参文件；需要新增/更新车辆外参时，使用专用脚本 `./scripts/update_extrinsics_branch.sh <外参文件或目录> --push` 单独更新该分支。
+
 ---
 
 <a id="gates"></a>
@@ -540,6 +544,7 @@ aps_calibration_suite/
 │   ├── env.sh                                # ROS 2 Humble / Autoware overlay / .deps 环境脚本
 │   ├── launch_gui.py                         # 桌面 GUI 启动入口
 │   ├── run_calibration.py                    # 一键端到端标定 CLI 入口
+│   ├── update_extrinsics_branch.sh           # 单独同步并推送独立外参分支 extrinsics（不影响 main）
 │   └── rviz/                                 # RViz2 实车远程验收与离线 A/B 外参对比工具链
 │       ├── README.md                         # 实车与离线操作手册
 │       ├── aps_calib_check.rviz

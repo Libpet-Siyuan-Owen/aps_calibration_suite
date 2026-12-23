@@ -11,6 +11,7 @@
 | [批量标定](#cli) | `scripts/run_calibration.py` | 单包自检、双包盲测与导出 |
 | [实车远程](#remote) | `remote_rviz.sh` | 观察车上当前外参 |
 | [离线对比](#offline) | `offline_ab_rviz.sh` | 同帧切换外参、动态播放 |
+| [更新外参分支](#extrinsics-sync) | `scripts/update_extrinsics_branch.sh` | 单独同步全车外参到 `extrinsics` 分支（不影响 `main`） |
 | [分阶段诊断](#debug) · [FAQ](#faq) | `calib/` | 定位依赖、数据与门禁异常 |
 
 <a id="env"></a>
@@ -275,9 +276,31 @@ python3 scripts/rviz/offline_ab_rviz.py \
 
 ---
 
+<a id="extrinsics-sync"></a>
+
+## 6. 单独更新全车外参分支 (`scripts/update_extrinsics_branch.sh`)
+
+仓库将各车验收外参统一存放在与 `main` 物理隔离的独立分支 **`extrinsics`**（`extrinsics/` 目录）中。平时修改代码并推送 `main` 绝不会覆盖外参；当需要新增或更新某台车的外参时，在仓库根目录运行本脚本即可通过临时 `git worktree` 单独提交并推送 `extrinsics` 分支：
+
+```bash
+# 1. 仅预览变更（不提交不推送）
+./scripts/update_extrinsics_branch.sh /path/to/extrinsics_dir --dry-run
+
+# 2. 单独更新某台车 YAML（以及外参汇总清单），自动刷新分支索引并单独推送 extrinsics
+./scripts/update_extrinsics_branch.sh \
+  /path/to/aps003_calibrated_tf_static.yaml \
+  /path/to/外参汇总清单.md \
+  -m "data: update aps003 extrinsics" --push
+```
+
+> [!NOTE]
+> 默认仅增量新增或覆盖传入的文件（不会误删其他车辆外参）；如确需让 `extrinsics/` 与源目录完全镜像一致，可传入单个目录并附加 `--mirror`。仅允许 `.yaml`/`.yml`/`.md`/`.json`/`.txt` 文件同步，自动跳过其他文件。
+
+---
+
 <a id="debug"></a>
 
-## 6. 底层分阶段标定与诊断 CLI（研发排查）
+## 7. 底层分阶段标定与诊断 CLI（研发排查）
 
 以下模块可单独调用以调试标定子阶段（执行前建议 `source scripts/env.sh`）：
 
@@ -296,7 +319,7 @@ python3 scripts/rviz/offline_ab_rviz.py \
 
 <a id="faq"></a>
 
-## 7. 常见问题排查 (FAQ)
+## 8. 常见问题排查 (FAQ)
 
 <details>
 <summary>Q1：运行 scripts/launch_gui.py 报错缺少 Tk 或无法打开窗口</summary>
