@@ -2,16 +2,21 @@
 
 <p align="center"><a href="README.md">项目首页</a> &nbsp; · &nbsp; <a href="docs/SCRIPTS.md">脚本手册</a> &nbsp; · &nbsp; <a href="docs/METRICS_AND_GATES.md">质量门禁</a> &nbsp; · &nbsp; <a href="scripts/rviz/README.md">RViz2 验收</a> &nbsp; · &nbsp; <strong>更新日志</strong></p>
 
-## 未发布 · 文档与图示
+## v1.1.0 · GUI 离线 RViz2 联动、鲁棒性增强与独立外参分支
 
-| 页面 | 本次更新 |
-|---|---|
-| [项目首页](README.md) | 新增项目横幅、[8 字采集示意](README.md#collect)和[标定流水线](README.md#pipeline)，收纳目录与 GUI 操作说明 |
-| [RViz2 验收](scripts/rviz/README.md) | 新增双泳道工作流，补充防火墙设置、断网恢复、快照、回放和默认图层 |
-| [脚本手册](docs/SCRIPTS.md) · [质量门禁](docs/METRICS_AND_GATES.md) | 按任务导航，区分 CLI 退出码、GUI 提示与底层门禁 |
+### 桌面 GUI 集成离线 RViz2 A/B 对比与动态播放浮窗（Phase 15）
+- **双入口单实例浮窗（`gui/rviz_panel.py`、`gui/rviz_launcher.py`、`gui/dynamic_view.py`）**：在主工具栏与「总览与门禁」页新增「RViz 点云对比…」按钮，自动预填当前报告的训练/盲测包与整车标定 YAML，自动探测并分配空闲本机 `ROS_DOMAIN_ID`（`50–100`，纯 `lo` 隔离），并在关窗时按进程组彻底回收全部子进程。
+- **书签直达、时间轴与快速响应（`scripts/rviz/offline_ab_rviz.py`）**：新增 `--control-stdin` 逐行 JSON 控制协议、静止段绝对纳秒书签一键跳转、50 ms 拖动节流、`0.25× / 0.5× / 1× / 2×` 倍速、OLD/NEW 与 `2s 自动闪烁`；优化单 MCAP 顺播窗口复用、最近非空帧解码与控制命令即时中断自动换帧，大幅降低暂停与切换延迟。
+- **WSLg 置顶体验打磨（`gui/rviz_topmost.py`）**：支持「总在最前」同步 Win32 `RAIL_WINDOW` 与 XWayland 输入栈层级，杜绝浮窗重叠点击穿透至下层 RViz2，恢复非激活状态标题栏拖动，并提供 8 组窗口级快捷键（`Space`、`←/→`、`,/.`、`1`、`2`、`a/A`）。
 
-> [!NOTE]
-> 本次仅更新公开文档和插图。标定算法、命令行行为与门禁阈值均未改变。
+### 标定鲁棒性增强（Phase 13–14）
+- **激光雷达坏帧与非递增时间戳跳帧容错（`calib/check_lidar_extrinsics.py`、`calib/extract_motion.py`）**：自动跳过孤立零戳、非递增或解包坏帧并在下一有效帧置 `GAP` 重建局部地图，同时严格保留坏帧占比上限与 IMU/顶雷达连续性门禁。
+- **自动靶标 ROI 抗动态拖尾粘连（`calib/target_eval.py`）**：仅对最大跨度 `> 2.2 m` 的超大连通团按 `75% / 85% / 92%` 体素命中分位逐级剥离低密度运动拖尾，避免静止段外缘动态点云粘连导致自动靶标定位偏离。
+
+### 现场文档、视频教程与独立外参分支
+- **可视化文档与视频教程（Phase 12 & 14）**：新增 4 张矢量 SVG 流程图（`banner.svg`、`figure8_collection.svg`、`pipeline_architecture.svg`、`rviz_workflow.svg`）、`480p` 精剪标注现场录包教程视频（`field_recording_tutorial.mp4` + `.srt` + 封面图）与两次过靶实拍机位参考图；首页置顶含 `1 GiB` 写缓冲的标准 `ros2 bag record -s mcap` 指令。
+- **物理隔离外参分支与专用同步脚本**：建立独立 orphan 数据分支 **`extrinsics`** 归档全车交付 YAML 与汇总清单，新增 `scripts/update_extrinsics_branch.sh` 实现不触碰 `main` 的单独外参同步。
+- **测试覆盖升级**：自动化单元测试由 189 项扩充至 **238 项**（新增 `tests/test_phase13.py` 与 `tests/test_rviz_gui.py`）。
 
 ---
 

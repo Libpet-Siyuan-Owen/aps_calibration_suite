@@ -10,6 +10,9 @@
 | 同一帧换用新外参后，地面阶差是否减小 | [静止帧 A/B](#static) | 录包或静态快照、同车整车 YAML |
 | 转弯和直行时，墙面重影是否持续出现 | [动态播放](#play) | 原始录包、同车整车 YAML |
 
+> [!TIP]
+> 离线 A/B 对比也可直接在桌面 GUI（`scripts/launch_gui.py`）点击 **「RViz 点云对比…」** 一键启停，免命令行自动预填录包、整车 YAML 与静止段书签，并支持 WSLg「总在最前」浮窗操控。
+
 从**仓库根目录**执行下列 Bash 命令。开发机需安装 ROS 2 Humble、RViz2、`rmw_cyclonedds_cpp` 和[项目 Python 依赖](../../README.md#setup)。WSL2 还需可用的图形环境。示例 IP 和数据路径请换成现场值。
 
 <a id="live"></a>

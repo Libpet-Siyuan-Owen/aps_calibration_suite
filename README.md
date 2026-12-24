@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Ubuntu-22.04-c44518" alt="Ubuntu 22.04">
   <img src="https://img.shields.io/badge/ROS_2-Humble-245a99" alt="ROS 2 Humble">
   <img src="https://img.shields.io/badge/Python-3.10%2B-237296" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/Tests-189-057969" alt="189 Tests">
+  <img src="https://img.shields.io/badge/Tests-238-057969" alt="238 Tests">
   <img src="https://img.shields.io/badge/Dynamic-18--DoF_%2B_base__link-1553aa" alt="Dynamic 18-DoF + base_link">
 </p>
 
@@ -226,13 +226,13 @@ python3 scripts/launch_gui.py --bag data/aps003/base2sensorkit_20261217_142125
 python3 scripts/launch_gui.py --report outputs/aps003/calibration_report.json
 ```
 
-先看「总览与门禁」的交付建议。单击异常行读诊断，双击跳转到专项页。
+先看「总览与门禁」的交付建议。单击异常行读诊断，双击跳转到专项页；点击顶栏或总览页的 **「RViz 点云对比…」** 可免命令行一键唤起离线 RViz2 A/B 动态播放与书签跳转浮窗。
 
 <details>
-<summary>展开 5 个 GUI 页面的检查项目与操作</summary>
+<summary>展开 5 个 GUI 页面与内置 RViz2 浮窗操作</summary>
 
 1. **总览与门禁**：
-   - 顶部紧凑展示**交付建议徽章**（`建议交付` / `需人工复核` / `不建议交付`）、验证范围（`单包自检` / `双包盲测`）及「完整诊断」弹窗入口。
+   - 顶部紧凑展示**交付建议徽章**（`建议交付` / `需人工复核` / `不建议交付`）、验证范围（`单包自检` / `双包盲测`）以及 **「RViz 点云对比…」**、「完整诊断」与「导出标定交付包…」按钮。
    - **标定验收检查表**固定按业务顺序展示 **5 行（双包 6 行）**：`各雷达健康度` → `地面高度与贴地` → `base_link 质量` → `静止点云重合度` → `静态靶标复验` →（`跨包盲测`）。异常行自动置顶；开发诊断项正常时自动隐藏、异常时置顶冒泡。
    - **单击任意行**在底部详情栏查看完整中文诊断与排查建议；**双击对应行**直接跳转到专项页。
    - **交付防呆**：点击「导出标定交付包…」时，`WARN` 弹窗列出异常摘要需人工确认；`FAIL` 阻止误导出普通交付包（仅允许导出诊断报告）。
@@ -242,6 +242,10 @@ python3 scripts/launch_gui.py --report outputs/aps003/calibration_report.json
 3. **四雷达标定**：查看 18×18 条件数/秩、平地约束诊断、相对 `/tf_static` 六轴修正量、起止/全部静止自检对比表，以及右下角「关键指标解读」弹窗。
 4. **`base_link` 指标可视化**：60 FPS 帧步调 3D 轨迹视口（雷达蓝线 vs 轮速橙线、起终点锚定重合、三轴姿态标记、地平面网格、高度放大 `1×/自动/5×/10×/50×`、拖动自动轻量 LOD），支持切换原厂/标定外参及自检/盲测范围。
 5. **`base_link` 标定**：展示 6-DoF 外参、轮速内参（`s_omega, b_v, s_v, lag`）、关键帧直/左/右转分布及运动/地面残差表。
+6. **内置离线 RViz2 点云对比浮窗（「RViz 点云对比…」）**：
+   - 自动预填当前报告的训练包 / 盲测包与标定整车 YAML，自动探测并分配空闲本机 `ROS_DOMAIN_ID`（`50–100`，纯 `lo` 隔离），关闭窗口时自动回收全部子进程。
+   - 支持一键切换「训练包 / 盲测包」、勾选「动态播放」与「总在最前」（WSLg 下同步输入层级防点击穿透并支持非激活标题栏拖动）、拖动时间轴、点击静止段书签精确跳转、切换 `0.25× / 0.5× / 1× / 2×` 倍速、切换「原厂 OLD」「标定 NEW」与「2s 自动闪烁」。
+   - 浮窗快捷键：`Space` 播放/暂停 · `← / →` 退/进一秒 · `, / .` 退/进一帧 · `1` 原厂 · `2` 标定 · `a / A` 2s 自动闪烁。
 
 </details>
 
@@ -279,6 +283,9 @@ python3 scripts/run_calibration.py data/aps003/base2sensorkit_bag_1 --skip-base-
 | 车上当前生效的外参，四路点云是否贴地 | [实车远程](#live) | 同一 Wi-Fi、车端 SSH 密钥登录、正在发布的传感器话题 |
 | 同一帧换用新外参后，地面阶差是否减小 | [静止帧 A/B](#static) | 录包或静态快照、同车整车 YAML |
 | 转弯和直行时，墙面重影是否持续出现 | [动态播放](#play) | 原始录包、同车整车 YAML |
+
+> [!TIP]
+> **免命令行快捷入口**：如果你已经打开了桌面验收 GUI（`scripts/launch_gui.py`），直接点击界面上的 **「RViz 点云对比…」** 即可自动预填录包与整车 YAML，以独立空闲 `ROS_DOMAIN_ID` 启动本机离线 RViz2，并通过可置顶浮窗完成时间轴拖动、静止段书签直达与 OLD/NEW 切换。
 
 从**仓库根目录**执行下列 Bash 命令。开发机需安装 ROS 2 Humble、RViz2、`rmw_cyclonedds_cpp` 和项目 Python 依赖。WSL2 还需可用的图形环境。示例 IP 和数据路径请换成现场值。
 
@@ -536,6 +543,9 @@ aps_calibration_suite/
 │   ├── base_link_tracks.py                   # 60 FPS 3D 轨迹复验与贴地分析
 │   ├── dynamic_view.py                       # 主窗口、后台任务进度、5 页总览与交付防呆
 │   ├── jobs.py                               # 异步任务管理与自适应状态表格组件
+│   ├── rviz_launcher.py                      # 独立空闲 ROS_DOMAIN_ID 离线 RViz2 托管与进程组回收
+│   ├── rviz_panel.py                         # 离线 RViz2 A/B 对比、时间轴、书签与快捷键浮窗
+│   ├── rviz_topmost.py                       # WSLg 浮窗置顶、输入层级防穿透与标题栏拖动
 │   ├── state.py                              # 5(+1) 行一线验收表、门禁中文化与离线 HTML 生成
 │   ├── target_3d_panel.py                    # 静态靶标 7:3 3D 复验、ROI 微调保存与 Mod-4 即时重算
 │   └── widgets.py                            # 异步任务管理与自适应状态表格组件
@@ -554,7 +564,7 @@ aps_calibration_suite/
 │       ├── offline_ab_rviz.sh
 │       ├── remote_rviz.sh
 │       └── vehicle_bbox_publisher.py
-├── tests/                                    # 189 项自动化单元测试与真实 Tk GUI 交互回归测试
+├── tests/                                    # 238 项自动化单元测试与真实 Tk GUI 交互回归测试
 │   ├── __init__.py
 │   ├── test_adaptive_wheel_calibration.py
 │   ├── test_base_link_pipeline.py
@@ -570,9 +580,11 @@ aps_calibration_suite/
 │   ├── test_keyframe_selection.py
 │   ├── test_lio_speed.py
 │   ├── test_phase10.py
+│   ├── test_phase13.py
 │   ├── test_phase92.py
 │   ├── test_phase93.py
 │   ├── test_pipeline.py
+│   ├── test_rviz_gui.py
 │   ├── test_segmentation.py
 │   ├── test_target_eval.py
 │   └── test_v05_channel_bias.py
